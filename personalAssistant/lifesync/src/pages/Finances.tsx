@@ -406,40 +406,87 @@ export default function Finances() {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h2 className="text-3xl font-bold bg-gradient-to-r from-green-600 to-blue-600 bg-clip-text text-transparent">
-            Finance Hub
-          </h2>
-          <p className="text-gray-600 mt-1">Comprehensive financial management - Monarch Money level features</p>
-          <div className="flex items-center space-x-4 mt-2 text-sm text-gray-500">
-            <span>💰 Net Worth: <span className={`font-semibold ${totalBalance >= 0 ? 'text-green-600' : 'text-red-600'}`}>${totalBalance.toLocaleString()}</span></span>
-            <span>📈 Monthly: <span className={`font-semibold ${netIncome >= 0 ? 'text-green-600' : 'text-red-600'}`}>{netIncome >= 0 ? '+' : ''}${netIncome.toLocaleString()}</span></span>
-            <span>🏦 {accounts.length} Accounts</span>
+      {/* Header - Enhanced Mobile */}
+      <div className="flex flex-col gap-4">
+        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
+          <div className="min-w-0 flex-1">
+            <h2 className="text-2xl sm:text-3xl font-bold bg-gradient-to-r from-green-600 to-blue-600 bg-clip-text text-transparent">
+              Finance Hub
+            </h2>
+            <p className="text-gray-600 mt-1 text-sm sm:text-base">Comprehensive financial management</p>
+          </div>
+          
+          <div className="flex items-center space-x-2 sm:space-x-3 shrink-0">
+            <button
+              onClick={() => setShowImport(true)}
+              className="inline-flex items-center px-3 py-2 border border-gray-300 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors"
+            >
+              <Upload size={16} className="mr-2" />
+              <span className="hidden sm:inline">Import</span>
+            </button>
+            <button
+              onClick={addNewTransaction}
+              className="inline-flex items-center px-4 py-2 bg-gradient-to-r from-green-600 to-blue-600 text-white rounded-lg font-medium hover:from-green-700 hover:to-blue-700 transition-colors shadow-lg hover:shadow-xl"
+            >
+              <Plus size={18} className="mr-2" />
+              <span className="hidden sm:inline">Add Transaction</span>
+              <span className="sm:hidden">Add</span>
+            </button>
           </div>
         </div>
+        
+        {/* Mobile-friendly stats */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4 text-sm">
+          <div className="flex items-center space-x-2 p-3 bg-gray-50 rounded-lg">
+            <span>💰</span>
+            <div>
+              <span className="text-gray-600">Net Worth: </span>
+              <span className={`font-semibold ${totalBalance >= 0 ? 'text-green-600' : 'text-red-600'}`}>
+                ${totalBalance.toLocaleString()}
+              </span>
+            </div>
+          </div>
+          <div className="flex items-center space-x-2 p-3 bg-gray-50 rounded-lg">
+            <span>📈</span>
+            <div>
+              <span className="text-gray-600">Monthly: </span>
+              <span className={`font-semibold ${netIncome >= 0 ? 'text-green-600' : 'text-red-600'}`}>
+                {netIncome >= 0 ? '+' : ''}${netIncome.toLocaleString()}
+              </span>
+            </div>
+          </div>
+          <div className="flex items-center space-x-2 p-3 bg-gray-50 rounded-lg">
+            <span>🏦</span>
+            <div>
+              <span className="text-gray-600">Accounts: </span>
+              <span className="font-semibold text-blue-600">{accounts.length}</span>
+            </div>
+          </div>
+        </div>
+      </div>
 
-        <div className="flex items-center space-x-3">
-          {/* Enhanced View Toggle */}
-          <div className="flex bg-gray-100 rounded-xl p-1">
+      {/* Enhanced View Toggle - Mobile Responsive */}
+      <div className="bg-white rounded-xl shadow-lg border border-gray-200 p-4 sm:p-6">
+        <div className="flex bg-gray-100 rounded-xl p-1 overflow-x-auto scrollbar-hide">
             <button
               onClick={() => setView('overview')}
-              className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
+              className={`flex items-center px-3 sm:px-4 py-2 text-xs sm:text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
                 view === 'overview' ? 'bg-white text-blue-700 shadow-sm' : 'text-gray-700 hover:text-gray-900'
               }`}
             >
-              <Home size={16} className="inline mr-1" />
-              Overview
+              <Home size={14} className="mr-1 sm:mr-2" />
+              <span className="hidden sm:inline">Overview</span>
+              <span className="sm:hidden">Home</span>
             </button>
             <button
               onClick={() => setView('transactions')}
-              className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
+              className={`flex items-center px-3 sm:px-4 py-2 text-xs sm:text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
                 view === 'transactions' ? 'bg-white text-blue-700 shadow-sm' : 'text-gray-700 hover:text-gray-900'
               }`}
             >
-              <Receipt size={16} className="inline mr-1" />
-              Transactions
+              <Receipt size={14} className="mr-1 sm:mr-2" />
+              <span className="hidden sm:inline">Transactions</span>
+              <span className="sm:hidden">Txns</span>
             </button>
             <button
               onClick={() => setView('budgets')}

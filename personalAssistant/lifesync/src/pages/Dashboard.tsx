@@ -8,6 +8,9 @@ import {
   Calendar
 } from 'lucide-react';
 import { format, isToday, addDays } from 'date-fns';
+import LoadingSpinner, { SkeletonCard } from '../components/LoadingSpinner';
+import { EmptyState } from '../components/ErrorState';
+import { useState, useEffect } from 'react';
 
 export default function Dashboard() {
   const { 
@@ -18,6 +21,14 @@ export default function Dashboard() {
     completeHabit,
     setActiveView 
   } = useAppStore();
+
+  const [isLoading, setIsLoading] = useState(true);
+
+  // Simulate loading state for better UX
+  useEffect(() => {
+    const timer = setTimeout(() => setIsLoading(false), 1000);
+    return () => clearTimeout(timer);
+  }, []);
 
   const todayTodos = todos.filter(todo => 
     !todo.completed && (
@@ -92,36 +103,53 @@ export default function Dashboard() {
     }
   ];
 
+  if (isLoading) {
+    return (
+      <div className="space-y-8">
+        <SkeletonCard className="h-32" />
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <SkeletonCard key={i} className="h-24" />
+          ))}
+        </div>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+          <SkeletonCard className="h-80" />
+          <SkeletonCard className="h-80" />
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="space-y-8">
-      {/* Welcome Section */}
-      <div className="relative overflow-hidden bg-accent rounded-2xl p-8 text-white shadow-xl">
+    <div className="space-y-6 sm:space-y-8">
+      {/* Welcome Section - Enhanced Mobile */}
+      <div className="relative overflow-hidden bg-gradient-to-br from-blue-600 to-purple-700 rounded-xl sm:rounded-2xl p-6 sm:p-8 text-white shadow-xl">
         <div className="relative z-10">
-          <h1 className="text-3xl font-bold mb-3 font-display">Welcome back!</h1>
-          <p className="text-lg opacity-90">
+          <h1 className="text-2xl sm:text-3xl font-bold mb-2 sm:mb-3 font-display">Welcome back!</h1>
+          <p className="text-base sm:text-lg opacity-90">
             Here's what's happening with your life today.
           </p>
         </div>
-        <div className="absolute top-0 right-0 w-32 h-32 bg-white opacity-10 rounded-full transform translate-x-8 -translate-y-8"></div>
-        <div className="absolute bottom-0 left-0 w-24 h-24 bg-white opacity-5 rounded-full transform -translate-x-4 translate-y-4"></div>
+        <div className="absolute top-0 right-0 w-24 sm:w-32 h-24 sm:h-32 bg-white opacity-10 rounded-full transform translate-x-4 sm:translate-x-8 -translate-y-4 sm:-translate-y-8"></div>
+        <div className="absolute bottom-0 left-0 w-16 sm:w-24 h-16 sm:h-24 bg-white opacity-5 rounded-full transform -translate-x-2 sm:-translate-x-4 translate-y-2 sm:translate-y-4"></div>
       </div>
 
-      {/* Stats Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+      {/* Stats Grid - Enhanced Mobile */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
         {statsCards.map((card, index) => (
           <div
             key={index}
             onClick={card.onClick}
-            className="group card hover:shadow-xl hover:-translate-y-2 transition-all duration-300 cursor-pointer animate-fade-in"
+            className="group card hover:shadow-xl hover:-translate-y-1 sm:hover:-translate-y-2 transition-all duration-300 cursor-pointer animate-fade-in active:scale-95"
             style={{ animationDelay: `${index * 100}ms` }}
           >
             <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-secondary mb-1">{card.title}</p>
-                <p className="text-3xl font-bold text-primary font-display">{card.value}</p>
+              <div className="min-w-0 flex-1">
+                <p className="text-xs sm:text-sm font-medium text-secondary mb-1 truncate">{card.title}</p>
+                <p className="text-2xl sm:text-3xl font-bold text-primary font-display">{card.value}</p>
               </div>
-              <div className={`${card.color} p-4 rounded-xl shadow-lg group-hover:shadow-xl transition-all duration-300 group-hover:scale-110`}>
-                <card.icon className="text-white" size={24} />
+              <div className={`${card.color} p-3 sm:p-4 rounded-lg sm:rounded-xl shadow-lg group-hover:shadow-xl transition-all duration-300 group-hover:scale-110 flex-shrink-0`}>
+                <card.icon className="text-white" size={20} />
               </div>
             </div>
           </div>

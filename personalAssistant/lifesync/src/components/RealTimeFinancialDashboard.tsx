@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, memo, useMemo, useCallback } from 'react';
+import { useMemoizedCalculation, useDebouncedCallback } from '../hooks/useOptimization';
 import {
   TrendingUp,
   TrendingDown,
@@ -345,7 +346,7 @@ const MOCK_NEWS: NewsItem[] = [
   }
 ];
 
-export default function RealTimeFinancialDashboard() {
+function RealTimeFinancialDashboard() {
   const [marketData, setMarketData] = useState<MarketData[]>(MOCK_MARKET_DATA);
   const [portfolio, setPortfolio] = useState<PortfolioPosition[]>(MOCK_PORTFOLIO);
   const [metrics, setMetrics] = useState<RealTimeMetric[]>(MOCK_REAL_TIME_METRICS);
@@ -451,13 +452,22 @@ export default function RealTimeFinancialDashboard() {
     return date.toLocaleDateString();
   };
 
-  const filteredMetrics = metrics.filter(metric => 
-    selectedMetric === 'all' || metric.category === selectedMetric
+  const filteredMetrics = useMemoizedCalculation(() => 
+    metrics.filter(metric => selectedMetric === 'all' || metric.category === selectedMetric),
+    [metrics, selectedMetric]
   );
 
-  const totalPortfolioValue = portfolio.reduce((sum, pos) => sum + pos.totalValue, 0);
-  const totalDayChange = portfolio.reduce((sum, pos) => sum + (pos.totalValue * pos.dayChangePercent / 100), 0);
-  const totalDayChangePercent = (totalDayChange / totalPortfolioValue) * 100;
+  const { totalPortfolioValue, totalDayChange, totalDayChangePercent } = useMemoizedCalculation(() => {
+    const total = portfolio.reduce((sum, pos) => sum + pos.totalValue, 0);
+    const dayChange = portfolio.reduce((sum, pos) => sum + (pos.totalValue * pos.dayChangePercent / 100), 0);
+    const dayChangePercent = (dayChange / total) * 100;
+    
+    return {
+      totalPortfolioValue: total,
+      totalDayChange: dayChange,
+      totalDayChangePercent: dayChangePercent
+    };
+  }, [portfolio]);
 
   return (
     <div className="space-y-6">
@@ -749,3 +759,6 @@ export default function RealTimeFinancialDashboard() {
     </div>
   );
 }
+
+// Memoize the component for performance
+export default memo(RealTimeFinancialDashboard);

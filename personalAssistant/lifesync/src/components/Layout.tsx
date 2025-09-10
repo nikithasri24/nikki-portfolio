@@ -64,35 +64,35 @@ export default function Layout({ children }: LayoutProps) {
       {/* Mobile sidebar overlay */}
       {!sidebarCollapsed && (
         <div 
-          className="fixed inset-0 bg-black/20 backdrop-blur-sm z-40 lg:hidden"
+          className="fixed inset-0 bg-black/50 backdrop-blur-sm z-40 lg:hidden transition-opacity duration-300"
           onClick={() => setSidebarCollapsed(true)}
         />
       )}
 
       {/* Premium Sidebar */}
       <div className={clsx(
-        'bg-primary/95 backdrop-blur-xl border-r border-primary/10 transition-all duration-500 ease-out relative z-50',
+        'bg-primary/95 backdrop-blur-xl border-r border-primary/10 transition-all duration-300 ease-out relative z-50',
         'flex flex-col',
-        sidebarCollapsed ? 'w-20 lg:w-20' : 'w-80 lg:w-80',
+        sidebarCollapsed ? 'w-16 lg:w-20' : 'w-72 sm:w-80 lg:w-80',
         'fixed lg:relative inset-y-0 left-0',
         !sidebarCollapsed ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
       )}>
         
         {/* Elegant Header */}
-        <div className="h-20 flex items-center justify-between px-6 border-b border-primary/10">
+        <div className="h-16 sm:h-20 flex items-center justify-between px-4 sm:px-6 border-b border-primary/10">
           <PremiumLogo collapsed={sidebarCollapsed} />
           <button
             onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
-            className="p-2.5 rounded-xl bg-tertiary/50 hover:bg-accent-primary hover:text-white transition-all duration-300 text-secondary hover:scale-105 active:scale-95"
+            className="p-2 sm:p-2.5 rounded-lg sm:rounded-xl bg-tertiary/50 hover:bg-accent-primary hover:text-white transition-all duration-300 text-secondary hover:scale-105 active:scale-95"
             aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           >
-            {sidebarCollapsed ? <Menu size={18} /> : <X size={18} />}
+            {sidebarCollapsed ? <Menu size={16} /> : <X size={16} />}
           </button>
         </div>
 
         {/* Sophisticated Navigation */}
-        <nav className="flex-1 px-4 py-6 overflow-y-auto" role="navigation" aria-label="Main navigation">
-          <div className="space-y-8">
+        <nav className="flex-1 px-3 sm:px-4 py-4 sm:py-6 overflow-y-auto" role="navigation" aria-label="Main navigation">
+          <div className="space-y-6 sm:space-y-8">
             {Object.entries(navigationSections).map(([sectionKey, section]) => (
               <div key={sectionKey}>
                 {!sidebarCollapsed && (
