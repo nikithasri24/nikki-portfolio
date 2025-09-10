@@ -11,8 +11,10 @@ import {
   Calendar,
   DollarSign,
   PieChart,
-  BarChart3
+  BarChart3,
+  Brain
 } from 'lucide-react';
+import SmartBudgetingRecommendations from './SmartBudgetingRecommendations';
 
 interface Budget {
   id: string;
@@ -83,6 +85,7 @@ export default function BudgetManager() {
   const [budgets, setBudgets] = useState<Budget[]>(MOCK_BUDGETS);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [editingBudget, setEditingBudget] = useState<Budget | null>(null);
+  const [activeTab, setActiveTab] = useState<'budgets' | 'smart'>('budgets');
   const [budgetForm, setBudgetForm] = useState({
     category: 'groceries',
     limit: '',
@@ -158,17 +161,50 @@ export default function BudgetManager() {
           <h3 className="text-2xl font-bold text-gray-900">Budget Manager</h3>
           <p className="text-gray-600">Track and manage your spending limits</p>
         </div>
-        <button
-          onClick={handleCreateBudget}
-          className="inline-flex items-center px-4 py-2 bg-blue-600 text-white rounded-lg font-medium hover:bg-blue-700 transition-colors"
-        >
-          <Plus size={18} className="mr-2" />
-          Create Budget
-        </button>
+        {activeTab === 'budgets' && (
+          <button
+            onClick={handleCreateBudget}
+            className="inline-flex items-center px-4 py-2 bg-blue-600 text-white rounded-lg font-medium hover:bg-blue-700 transition-colors"
+          >
+            <Plus size={18} className="mr-2" />
+            Create Budget
+          </button>
+        )}
       </div>
 
-      {/* Summary Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
+      {/* Tab Navigation */}
+      <div className="border-b border-gray-200">
+        <nav className="flex space-x-8">
+          <button
+            onClick={() => setActiveTab('budgets')}
+            className={`flex items-center space-x-2 py-2 px-1 border-b-2 font-medium text-sm transition-colors ${
+              activeTab === 'budgets'
+                ? 'border-blue-500 text-blue-600'
+                : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
+            }`}
+          >
+            <Target size={16} />
+            <span>Budget Overview</span>
+          </button>
+          <button
+            onClick={() => setActiveTab('smart')}
+            className={`flex items-center space-x-2 py-2 px-1 border-b-2 font-medium text-sm transition-colors ${
+              activeTab === 'smart'
+                ? 'border-purple-500 text-purple-600'
+                : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
+            }`}
+          >
+            <Brain size={16} />
+            <span>Smart Recommendations</span>
+          </button>
+        </nav>
+      </div>
+
+      {/* Budget Overview Tab */}
+      {activeTab === 'budgets' && (
+        <div className="space-y-6">
+          {/* Summary Cards */}
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
         <div className="bg-gradient-to-br from-blue-50 to-blue-100 rounded-xl p-6 border border-blue-200">
           <div className="flex items-center justify-between">
             <div>
@@ -436,6 +472,13 @@ export default function BudgetManager() {
             </div>
           </div>
         </div>
+      )}
+        </div>
+      )}
+
+      {/* Smart Recommendations Tab */}
+      {activeTab === 'smart' && (
+        <SmartBudgetingRecommendations />
       )}
     </div>
   );

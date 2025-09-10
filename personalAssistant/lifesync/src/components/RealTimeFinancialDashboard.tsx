@@ -1,5 +1,6 @@
 import React, { useState, useEffect, memo, useMemo, useCallback } from 'react';
 import { useMemoizedCalculation, useDebouncedCallback } from '../hooks/useOptimization';
+import { useFinancialDataWebSocket } from '../hooks/useWebSocket';
 import {
   TrendingUp,
   TrendingDown,
@@ -347,59 +348,113 @@ const MOCK_NEWS: NewsItem[] = [
 ];
 
 function RealTimeFinancialDashboard() {
+  // WebSocket connection for real-time data
+  const {
+    isConnected,
+    isConnecting,
+    error: wsError,
+    marketData: wsMarketData,
+    portfolioData: wsPortfolioData,
+    alerts: wsAlerts,
+    news: wsNews,
+    connect,
+    disconnect
+  } = useFinancialDataWebSocket();
+
   const [marketData, setMarketData] = useState<MarketData[]>(MOCK_MARKET_DATA);
   const [portfolio, setPortfolio] = useState<PortfolioPosition[]>(MOCK_PORTFOLIO);
   const [metrics, setMetrics] = useState<RealTimeMetric[]>(MOCK_REAL_TIME_METRICS);
-  const [news] = useState<NewsItem[]>(MOCK_NEWS);
+  const [news, setNews] = useState<NewsItem[]>(MOCK_NEWS);
   const [isLiveMode, setIsLiveMode] = useState(true);
   const [showValues, setShowValues] = useState(true);
   const [selectedMetric, setSelectedMetric] = useState<string>('portfolio');
   const [refreshInterval, setRefreshInterval] = useState(5); // seconds
   const [lastUpdate, setLastUpdate] = useState(new Date());
-  const [connectionStatus, setConnectionStatus] = useState<'connected' | 'disconnected' | 'connecting'>('connected');
+  
+  // Connection status based on WebSocket state
+  const connectionStatus: 'connected' | 'disconnected' | 'connecting' = 
+    isConnecting ? 'connecting' : isConnected ? 'connected' : 'disconnected';
 
-  // Simulate real-time updates
+  // Handle WebSocket data updates
   useEffect(() => {
-    if (!isLiveMode) return;
-
-    const interval = setInterval(() => {
-      // Simulate market data updates
-      setMarketData(prev => prev.map(stock => ({
-        ...stock,
-        price: stock.price + (Math.random() - 0.5) * 2,
-        change: (Math.random() - 0.5) * 5,
-        changePercent: (Math.random() - 0.5) * 2,
-        lastUpdated: new Date()
-      })));
-
-      // Simulate portfolio updates
-      setPortfolio(prev => prev.map(position => ({
-        ...position,
-        currentPrice: position.currentPrice + (Math.random() - 0.5) * 1,
-        dayChange: (Math.random() - 0.5) * 2,
-        dayChangePercent: (Math.random() - 0.5) * 1,
-        lastUpdate: new Date()
-      })));
-
-      // Simulate metrics updates
-      setMetrics(prev => prev.map(metric => {
-        if (!metric.isLive) return metric;
-        const change = (Math.random() - 0.5) * metric.value * 0.02;
-        return {
-          ...metric,
-          previousValue: metric.value,
-          value: metric.value + change,
-          change: change,
-          changePercent: (change / metric.value) * 100,
-          trend: change > 0 ? 'up' : change < 0 ? 'down' : 'neutral'
-        };
+    if (wsMarketData.length > 0) {
+      setMarketData(prev => prev.map(stock => {
+        const update = wsMarketData.find(ws => ws.symbol === stock.symbol);
+        if (update) {
+          return {
+            ...stock,
+            price: update.price,
+            change: update.change,
+            changePercent: update.changePercent,
+            volume: update.volume || stock.volume,
+            lastUpdated: new Date()
+          };
+        }
+        return stock;
       }));
-
       setLastUpdate(new Date());
-    }, refreshInterval * 1000);
+    }
+  }, [wsMarketData]);
 
-    return () => clearInterval(interval);
-  }, [isLiveMode, refreshInterval]);
+  // Handle portfolio updates from WebSocket
+  useEffect(() => {
+    if (wsPortfolioData) {
+      setMetrics(prev => prev.map(metric => {
+        if (metric.id === '1' && wsPortfolioData.totalValue) {
+          const change = wsPortfolioData.totalValue - metric.value;
+          return {
+            ...metric,
+            previousValue: metric.value,
+            value: wsPortfolioData.totalValue,
+            change: change,
+            changePercent: (change / metric.value) * 100,
+            trend: change > 0 ? 'up' : change < 0 ? 'down' : 'neutral'
+          };
+        }
+        if (metric.id === '2' && wsPortfolioData.dayChange !== undefined) {
+          return {
+            ...metric,
+            value: wsPortfolioData.dayChange,
+            change: wsPortfolioData.dayChange - metric.value,
+            changePercent: metric.value ? ((wsPortfolioData.dayChange - metric.value) / metric.value) * 100 : 0,
+            trend: wsPortfolioData.dayChange > 0 ? 'up' : wsPortfolioData.dayChange < 0 ? 'down' : 'neutral'
+          };
+        }
+        return metric;
+      }));
+    }
+  }, [wsPortfolioData]);
+
+  // Handle news updates from WebSocket
+  useEffect(() => {
+    if (wsNews.length > 0) {
+      setNews(prev => {
+        const newItems = wsNews.filter(wsItem => 
+          !prev.some(existingItem => existingItem.headline === wsItem.headline)
+        ).map(wsItem => ({
+          id: Date.now().toString() + Math.random(),
+          headline: wsItem.headline,
+          summary: wsItem.headline,
+          source: 'Live Feed',
+          publishedAt: wsItem.timestamp || new Date(),
+          sentiment: wsItem.sentiment || 'neutral',
+          symbols: wsItem.symbols || [],
+          category: 'market' as const,
+          impact: wsItem.impact || 'medium'
+        }));
+        return [...newItems, ...prev].slice(0, 10); // Keep only latest 10
+      });
+    }
+  }, [wsNews]);
+
+  // Control WebSocket connection based on live mode
+  useEffect(() => {
+    if (isLiveMode && !isConnected && !isConnecting) {
+      connect();
+    } else if (!isLiveMode && isConnected) {
+      disconnect();
+    }
+  }, [isLiveMode, isConnected, isConnecting, connect, disconnect]);
 
   const formatValue = (value: number, format: 'currency' | 'percentage' | 'number') => {
     if (!showValues) return '•••••';
@@ -723,9 +778,43 @@ function RealTimeFinancialDashboard() {
         </div>
       </div>
 
+      {/* Live Alerts */}
+      {wsAlerts.length > 0 && (
+        <div className="bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200 rounded-xl p-4">
+          <div className="flex items-center justify-between mb-3">
+            <h4 className="text-lg font-semibold text-amber-900 flex items-center">
+              <Bell className="w-5 h-5 mr-2" />
+              Live Alerts
+            </h4>
+            <span className="text-sm text-amber-700">{wsAlerts.length} active</span>
+          </div>
+          <div className="space-y-2">
+            {wsAlerts.slice(0, 3).map((alert, index) => (
+              <div key={index} className="flex items-center space-x-3 p-2 bg-white rounded-lg border border-amber-200">
+                <AlertTriangle className="w-4 h-4 text-amber-600" />
+                <div className="flex-1">
+                  <span className="text-sm font-medium text-gray-900">{alert.message}</span>
+                  {alert.symbol && (
+                    <span className="ml-2 px-2 py-1 bg-amber-100 text-amber-800 text-xs rounded">
+                      {alert.symbol}
+                    </span>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* News Feed */}
       <div className="bg-white rounded-xl shadow-lg border border-gray-200 p-6">
-        <h4 className="text-lg font-semibold text-gray-900 mb-4">Market News</h4>
+        <div className="flex items-center justify-between mb-4">
+          <h4 className="text-lg font-semibold text-gray-900">Market News</h4>
+          <div className="flex items-center space-x-2">
+            <span className="text-sm text-gray-500">Live updates</span>
+            <div className="w-2 h-2 bg-green-500 rounded-full animate-pulse"></div>
+          </div>
+        </div>
         <div className="space-y-4">
           {news.map((item) => (
             <div key={item.id} className="border-l-4 border-blue-400 pl-4 py-2">

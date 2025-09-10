@@ -68,6 +68,8 @@ import AdvancedPortfolioAnalytics from '../components/AdvancedPortfolioAnalytics
 import AutomatedSavings from '../components/AutomatedSavings';
 import FinancialHealthScore from '../components/FinancialHealthScore';
 import BankAccountLinking from '../components/BankAccountLinking';
+import RealTimeFinancialDashboard from '../components/RealTimeFinancialDashboard';
+import AdvancedFinancialCharts from '../components/AdvancedFinancialCharts';
 import type {
   Account,
   Transaction,
@@ -220,7 +222,7 @@ export default function Finances() {
   // State for data
   const [accounts] = useState<Account[]>(MOCK_ACCOUNTS);
   const [transactions, setTransactions] = useState<Transaction[]>(MOCK_TRANSACTIONS);
-  const [view, setView] = useState<'overview' | 'transactions' | 'budgets' | 'insights' | 'investments' | 'goals' | 'subscriptions' | 'debt' | 'networth' | 'forecast' | 'reports' | 'taxes' | 'bills' | 'calendar' | 'reconciliation' | 'credit' | 'portfolio' | 'savings' | 'health' | 'linking'>('overview');
+  const [view, setView] = useState<'overview' | 'transactions' | 'budgets' | 'insights' | 'investments' | 'goals' | 'subscriptions' | 'debt' | 'networth' | 'forecast' | 'reports' | 'taxes' | 'bills' | 'calendar' | 'reconciliation' | 'credit' | 'portfolio' | 'savings' | 'health' | 'linking' | 'realtime' | 'charts'>('overview');
   
   // Excel-like editing state
   const [editingCell, setEditingCell] = useState<EditingCell | null>(null);
@@ -649,6 +651,24 @@ export default function Finances() {
             >
               <Link size={16} className="inline mr-1" />
               Bank Linking
+            </button>
+            <button
+              onClick={() => setView('realtime')}
+              className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
+                view === 'realtime' ? 'bg-white text-blue-700 shadow-sm' : 'text-gray-700 hover:text-gray-900'
+              }`}
+            >
+              <Activity size={16} className="inline mr-1" />
+              Real-Time
+            </button>
+            <button
+              onClick={() => setView('charts')}
+              className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
+                view === 'charts' ? 'bg-white text-blue-700 shadow-sm' : 'text-gray-700 hover:text-gray-900'
+              }`}
+            >
+              <BarChart3 size={16} className="inline mr-1" />
+              Analytics
             </button>
           </div>
 
@@ -1173,6 +1193,10 @@ export default function Finances() {
       {view === 'health' && <FinancialHealthScore />}
       
       {view === 'linking' && <BankAccountLinking />}
+      
+      {view === 'realtime' && <RealTimeFinancialDashboard />}
+      
+      {view === 'charts' && <AdvancedFinancialCharts />}
 
       {/* Import Modal */}
       {showImport && (
