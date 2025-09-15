@@ -25,15 +25,23 @@ import {
   isSameDay
 } from 'date-fns';
 import { useAppStore } from '../stores/useAppStore';
+import { useApiTasks } from '../hooks/useApiTasks';
 
 export default function Calendar() {
-  // Use app store for calendar events
+  // Use real API for tasks (displayed as calendar events)
+  const { 
+    tasks: apiTasks,
+    projects: apiProjects,
+    createTask,
+    updateTask,
+    deleteTask,
+    loading,
+    error
+  } = useApiTasks();
+  
+  // Use app store for calendar metadata only
   const {
-    calendarEvents,
-    calendars,
-    addCalendarEvent,
-    updateCalendarEvent,
-    deleteCalendarEvent
+    calendars
   } = useAppStore();
 
   const [currentDate, setCurrentDate] = useState(new Date());
@@ -41,6 +49,32 @@ export default function Calendar() {
   const [showEventModal, setShowEventModal] = useState(false);
   const [selectedDate, setSelectedDate] = useState<Date | null>(null);
   const [editingEvent, setEditingEvent] = useState<any | null>(null);
+  
+  // Convert API tasks to calendar events format
+  const calendarEvents = apiTasks.map(task => {
+    const project = apiProjects.find(p => p.id === task.project_id);
+    return {
+      id: task.id!,
+      title: task.title,
+      startTime: task.due_date ? new Date(task.due_date) : new Date(),
+      endTime: task.due_date ? new Date(new Date(task.due_date).getTime() + (task.estimated_time || 60) * 60 * 1000) : new Date(),
+      description: task.description || '',
+      location: '',
+      calendarId: task.project_id || 'default',
+      allDay: false,
+      multiDay: false,
+      attendees: [],
+      source: 'internal' as const,
+      priority: task.priority,
+      status: task.status,
+      completed: task.status === 'done',
+      color: project?.color || (
+        task.priority === 'urgent' ? '#ef4444' :
+        task.priority === 'high' ? '#f97316' :
+        task.priority === 'medium' ? '#3b82f6' : '#6b7280'
+      )
+    };
+  });
   
   // Drag to create state
   const [isDragging, setIsDragging] = useState(false);
@@ -92,66 +126,81 @@ export default function Calendar() {
 
   const handleEditEvent = (event: any) => {
     setEditingEvent(event);
+    const startTime = new Date(event.startTime);
+    const endTime = new Date(event.endTime);
+    
     setEventForm({
       title: event.title,
-      startDate: format(new Date(event.startTime), 'yyyy-MM-dd'),
-      endDate: format(new Date(event.endTime), 'yyyy-MM-dd'),
-      startTime: format(new Date(event.startTime), 'HH:mm'),
-      endTime: format(new Date(event.endTime), 'HH:mm'),
+      startDate: format(startTime, 'yyyy-MM-dd'),
+      endDate: format(endTime, 'yyyy-MM-dd'),
+      startTime: format(startTime, 'HH:mm'),
+      endTime: format(endTime, 'HH:mm'),
       description: event.description || '',
-      location: event.location || '',
-      calendarId: event.calendarId,
-      allDay: event.allDay,
-      multiDay: event.multiDay || false
+      location: '',
+      calendarId: event.calendarId || 'default',
+      allDay: false,
+      multiDay: false
     });
     setShowEventModal(true);
   };
 
-  const handleSaveEvent = () => {
+  const handleSaveEvent = async () => {
     if (!eventForm.title) return;
     
-    const eventData = {
-      title: eventForm.title,
-      startTime: new Date(`${eventForm.startDate}T${eventForm.startTime}`),
-      endTime: new Date(`${eventForm.endDate}T${eventForm.endTime}`),
-      description: eventForm.description,
-      location: eventForm.location,
-      calendarId: eventForm.calendarId,
-      allDay: eventForm.allDay,
-      multiDay: eventForm.multiDay,
-      attendees: [],
-      source: 'internal' as const
-    };
-    
-    if (editingEvent) {
-      // Update existing event
-      updateCalendarEvent(editingEvent.id, eventData);
-    } else {
-      // Create new event
-      addCalendarEvent(eventData);
-    }
-    
-    setShowEventModal(false);
-    setEditingEvent(null);
-    setEventForm({
-      title: '',
-      startDate: '',
-      endDate: '',
-      startTime: '09:00',
-      endTime: '10:00',
-      description: '',
-      location: '',
-      calendarId: 'default',
-      allDay: false,
-      multiDay: false
-    });
-  };
-
-  const handleDeleteEvent = (eventId: string) => {
-    if (window.confirm('Are you sure you want to delete this event?')) {
-      deleteCalendarEvent(eventId);
+    try {
+      const startDateTime = new Date(`${eventForm.startDate}T${eventForm.startTime}`);
+      const endDateTime = new Date(`${eventForm.endDate}T${eventForm.endTime}`);
+      const durationMinutes = Math.round((endDateTime.getTime() - startDateTime.getTime()) / (1000 * 60));
+      
+      const taskData = {
+        title: eventForm.title,
+        description: eventForm.description,
+        due_date: startDateTime.toISOString(),
+        estimated_time: Math.max(15, durationMinutes), // Minimum 15 minutes
+        project_id: eventForm.calendarId === 'default' ? undefined : eventForm.calendarId,
+        priority: 'medium' as const,
+        status: 'todo' as const,
+        category: 'work' as const,
+        tags: [],
+        actual_time: 0
+      };
+      
+      if (editingEvent) {
+        // Update existing task
+        await updateTask(editingEvent.id, taskData);
+      } else {
+        // Create new task
+        await createTask(taskData);
+      }
+      
       setShowEventModal(false);
       setEditingEvent(null);
+      setEventForm({
+        title: '',
+        startDate: '',
+        endDate: '',
+        startTime: '09:00',
+        endTime: '10:00',
+        description: '',
+        location: '',
+        calendarId: 'default',
+        allDay: false,
+        multiDay: false
+      });
+    } catch (err) {
+      console.error('Failed to save task:', err);
+    }
+  };
+
+  const handleDeleteEvent = async (eventId: string) => {
+    if (window.confirm('Are you sure you want to delete this task?')) {
+      try {
+        await deleteTask(eventId);
+        setShowEventModal(false);
+        setEditingEvent(null);
+      } catch (err) {
+        console.error('Failed to delete task:', err);
+      }
     }
   };
 
@@ -414,6 +463,7 @@ export default function Calendar() {
         });
 
         // Find the day column under the mouse
+        const sidebarWidth = showSidebar ? 320 : 0;
         const dayWidth = (window.innerWidth - sidebarWidth - 80) / 7; // Account for sidebar and time column
         const dayIndex = Math.floor((e.clientX - sidebarWidth - 80) / dayWidth);
         targetDay = weekDays[Math.max(0, Math.min(6, dayIndex))];
@@ -485,14 +535,17 @@ export default function Calendar() {
     }
   };
 
-  const handleEventDragEnd = () => {
+  const handleEventDragEnd = async () => {
     if ((isDraggingEvent || isResizingEvent) && eventDragPreview) {
       const eventToUpdate = draggedEvent || resizedEvent;
       if (eventToUpdate) {
-        // Update the event with new times
-        updateCalendarEvent(eventToUpdate.id, {
-          startTime: eventDragPreview.startTime,
-          endTime: eventDragPreview.endTime
+        // Update the task with new due date
+        const durationMinutes = Math.round((eventDragPreview.endTime.getTime() - eventDragPreview.startTime.getTime()) / (1000 * 60));
+        updateTask(eventToUpdate.id, {
+          due_date: eventDragPreview.startTime.toISOString(),
+          estimated_time: Math.max(15, durationMinutes)
+        }).catch(err => {
+          console.error('Failed to update task:', err);
         });
       }
     }
@@ -718,33 +771,44 @@ export default function Calendar() {
               </div>
             </div>
             
-            {/* My calendars */}
+            {/* My projects */}
             <div className="px-6 flex-1">
               <div className="flex items-center justify-between mb-4">
-                <h3 className="text-sm font-medium text-black">My calendars</h3>
-                <button 
-                  className="p-1 text-gray-400 hover:text-gray-600 rounded"
-                  title="Add calendar"
-                >
-                  <Plus size={14} />
-                </button>
+                <h3 className="text-sm font-medium text-black">My Projects</h3>
               </div>
               <div className="space-y-2">
-                {calendars.map(calendar => (
-                  <div key={calendar.id} className="flex items-center py-1">
-                    <input 
-                      type="checkbox" 
-                      defaultChecked 
-                      className="w-4 h-4 mr-3"
-                      style={{ accentColor: calendar.color }}
-                    />
-                    <div 
-                      className="w-3 h-3 rounded-full mr-3"
-                      style={{ backgroundColor: calendar.color }}
-                    ></div>
-                    <span className="text-sm text-gray-700 flex-1">{calendar.name}</span>
-                  </div>
-                ))}
+                {loading ? (
+                  <div className="text-sm text-gray-500">Loading projects...</div>
+                ) : error ? (
+                  <div className="text-sm text-red-500">Error loading projects</div>
+                ) : (
+                  <>
+                    <div className="flex items-center py-1">
+                      <input 
+                        type="checkbox" 
+                        defaultChecked 
+                        className="w-4 h-4 mr-3"
+                      />
+                      <div className="w-3 h-3 rounded-full mr-3 bg-gray-400"></div>
+                      <span className="text-sm text-gray-700 flex-1">No Project</span>
+                    </div>
+                    {apiProjects.map(project => (
+                      <div key={project.id} className="flex items-center py-1">
+                        <input 
+                          type="checkbox" 
+                          defaultChecked 
+                          className="w-4 h-4 mr-3"
+                          style={{ accentColor: project.color }}
+                        />
+                        <div 
+                          className="w-3 h-3 rounded-full mr-3"
+                          style={{ backgroundColor: project.color }}
+                        ></div>
+                        <span className="text-sm text-gray-700 flex-1">{project.name}</span>
+                      </div>
+                    ))}
+                  </>
+                )}
               </div>
             </div>
           </div>
@@ -757,7 +821,13 @@ export default function Calendar() {
               {/* Day headers */}
               <div className="flex border-b border-gray-200">
                 {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((day) => (
-                  <div key={day} className="flex-1 py-3 px-4 text-center border-r border-gray-200 last:border-r-0 bg-gray-50">
+                  <div key={day} className="py-3 px-4 text-center border-r border-gray-200 last:border-r-0 bg-gray-50" style={{ 
+                    width: 'calc(100% / 7)', 
+                    minWidth: 'calc(100% / 7)', 
+                    maxWidth: 'calc(100% / 7)',
+                    flexShrink: 0,
+                    flexGrow: 0
+                  }}>
                     <div className="text-xs font-medium text-gray-600 uppercase tracking-wide">
                       {day}
                     </div>
@@ -827,12 +897,20 @@ export default function Calendar() {
                           return (
                             <div 
                               key={dayIndex}
-                              className={`flex-1 border-r border-b border-gray-200 last:border-r-0 p-2 cursor-pointer hover:bg-blue-50 transition-colors flex flex-col ${
+                              className={`border-r border-b border-gray-200 last:border-r-0 cursor-pointer hover:bg-blue-50 transition-colors flex flex-col ${
                                 !isCurrentMonth ? 'bg-gray-50' : 'bg-white'
                               }`}
                               onClick={() => handleCreateEvent(day)}
-                              style={{ minHeight: '128px', maxHeight: '128px' }} // Enforce uniform height
+                              style={{ 
+                                height: '128px', 
+                                width: 'calc(100% / 7)', 
+                                minWidth: 'calc(100% / 7)', 
+                                maxWidth: 'calc(100% / 7)',
+                                flexShrink: 0,
+                                flexGrow: 0
+                              }} // Exact dimensions for precise alignment
                             >
+                              <div className="p-2 h-full flex flex-col">
                               {/* Day number */}
                               <div className="flex-shrink-0 mb-2">
                                 <div className={`w-6 h-6 flex items-center justify-center text-sm font-medium rounded-full ${
@@ -853,12 +931,13 @@ export default function Calendar() {
                                     return (
                                       <div 
                                         key={event.id}
-                                        className="text-xs px-2 py-1 text-white rounded font-medium cursor-pointer hover:opacity-90 transition-opacity flex items-center"
+                                        className="text-xs px-2 py-1 text-white rounded font-medium cursor-pointer hover:opacity-90 transition-opacity flex items-center overflow-hidden"
                                         style={{ 
                                           backgroundColor: color,
                                           height: '20px', // Fixed height for uniform events
                                           minHeight: '20px',
-                                          maxHeight: '20px'
+                                          maxHeight: '20px',
+                                          width: '100%'
                                         }}
                                         onClick={(e) => {
                                           e.stopPropagation();
@@ -872,18 +951,19 @@ export default function Calendar() {
                                     );
                                   })}
                                   {dayEvents.length > availableEventSlots && availableEventSlots > 0 && (
-                                    <div className="text-xs text-gray-500 px-2 font-medium" style={{ height: '20px', lineHeight: '20px' }}>
+                                    <div className="text-xs text-gray-500 px-2 font-medium overflow-hidden" style={{ height: '20px', lineHeight: '20px', width: '100%' }}>
                                       +{dayEvents.length - availableEventSlots} more
                                     </div>
                                   )}
                                 </div>
+                              </div>
                               </div>
                             </div>
                           );
                         })}
                       </div>
                     );
-                  });
+                  })
                 })()}
               </div>
             </div>
@@ -1424,19 +1504,20 @@ export default function Calendar() {
                 />
               </div>
 
-              {/* Calendar Selection */}
+              {/* Project Selection */}
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Calendar
+                  Project
                 </label>
                 <select
                   value={eventForm.calendarId}
                   onChange={(e) => setEventForm({ ...eventForm, calendarId: e.target.value })}
                   className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                 >
-                  {calendars.map(calendar => (
-                    <option key={calendar.id} value={calendar.id}>
-                      {calendar.name}
+                  <option value="default">No Project</option>
+                  {apiProjects.map(project => (
+                    <option key={project.id} value={project.id}>
+                      {project.name}
                     </option>
                   ))}
                 </select>

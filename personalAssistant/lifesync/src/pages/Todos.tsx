@@ -82,7 +82,7 @@ interface Project {
 }
 
 export default function Todos() {
-  const { todos, addTodo, updateTodo, deleteTodo } = useAppStore();
+  const { todos, addTodo, updateTodo, deleteTodo, addSubtask: addSubtaskToStore } = useAppStore();
 
   // State
   const [currentView, setCurrentView] = useState<'today' | 'inbox' | 'upcoming' | 'calendar' | 'kanban' | 'timeline' | 'matrix' | 'filters'>('inbox');
@@ -106,6 +106,16 @@ export default function Todos() {
     dueDate: 'all',
     project: 'all'
   });
+  const [currentTheme, setCurrentTheme] = useState('blue');
+  
+  // Theme colors
+  const themes = {
+    blue: { primary: 'bg-blue-500', secondary: 'bg-blue-100' },
+    green: { primary: 'bg-green-500', secondary: 'bg-green-100' },
+    purple: { primary: 'bg-purple-500', secondary: 'bg-purple-100' },
+    pink: { primary: 'bg-pink-500', secondary: 'bg-pink-100' },
+    indigo: { primary: 'bg-indigo-500', secondary: 'bg-indigo-100' }
+  };
 
   // Mock projects data
   const [projects] = useState<Project[]>([
@@ -143,80 +153,25 @@ export default function Todos() {
     }
   ]);
 
-  // Mock tasks data
-  const [tasks, setTasks] = useState<Task[]>([
-    {
-      id: '1',
-      title: 'Review quarterly reports',
-      description: 'Go through Q3 financial reports and prepare summary',
-      priority: 'high',
-      status: 'todo',
-      estimatedTime: 60,
-      actualTime: 0,
-      dueDate: new Date(),
-      projectId: '2',
-      tags: ['finance', 'reports'],
-      category: 'work',
-      createdAt: new Date()
-    },
-    {
-      id: '2',
-      title: 'Grocery shopping',
-      description: 'Buy ingredients for the week',
-      priority: 'medium',
-      status: 'todo',
-      estimatedTime: 30,
-      actualTime: 0,
-      dueDate: new Date(),
-      projectId: '1',
-      tags: ['shopping', 'food'],
-      category: 'personal',
-      createdAt: new Date()
-    },
-    {
-      id: '3',
-      title: 'Complete React course',
-      description: 'Finish the advanced React hooks section',
-      priority: 'medium',
-      status: 'todo',
-      estimatedTime: 120,
-      actualTime: 45,
-      dueDate: addDays(new Date(), 2),
-      projectId: '3',
-      tags: ['react', 'programming'],
-      category: 'learning',
-      createdAt: new Date()
-    },
-    {
-      id: '4',
-      title: 'Morning workout',
-      description: '30 minute cardio session',
-      priority: 'low',
-      status: 'done',
-      estimatedTime: 30,
-      actualTime: 30,
-      dueDate: new Date(),
-      projectId: '4',
-      tags: ['exercise', 'morning'],
-      category: 'health',
-      createdAt: new Date(),
-      completedAt: new Date()
-    },
-    {
-      id: '5',
-      title: 'Team meeting preparation',
-      description: 'Prepare agenda and slides for weekly team sync',
-      priority: 'urgent',
-      status: 'todo',
-      estimatedTime: 45,
-      actualTime: 0,
-      dueDate: addDays(new Date(), 1),
-      projectId: '2',
-      tags: ['meeting', 'presentation'],
-      category: 'work',
-      createdAt: new Date()
-    }
-  ]);
+  // Debug: Log todos from store
+  console.log('Todos loaded from store:', todos);
+
+  // Use global store todos
+  const tasks = todos.map(todo => ({
+    id: todo.id,
+    title: todo.title,
+    description: todo.description,
+    priority: todo.priority,
+    status: todo.completed ? 'done' as const : 'todo' as const,
+    estimatedTime: todo.estimatedTime || 30,
+    actualTime: todo.actualTime || 0,
+    dueDate: todo.dueDate,
+    projectId: todo.projectId,
+    tags: todo.tags || [],
+    category: todo.categoryId || 'personal',
+    createdAt: todo.createdAt,
+    updatedAt: todo.updatedAt
+  }));
 
   // Helper functions
   const getTodoistPriorityFlag = (priority: string) => {
@@ -285,39 +240,38 @@ export default function Todos() {
   };
 
   const quickAddTask = () => {
+    alert('quickAddTask called with text: ' + quickAddText);
     if (!quickAddText.trim()) return;
     
     const parsed = parseQuickAdd(quickAddText);
-    const task: Task = {
-      id: Date.now().toString(),
+    const todoData = {
       title: parsed.title,
       description: '',
       priority: parsed.priority as any,
-      status: 'todo',
+      completed: false,
       estimatedTime: 25,
       actualTime: 0,
       dueDate: parsed.dueDate,
       projectId: parsed.projectId,
       tags: parsed.tags,
-      category: 'work',
-      createdAt: new Date()
+      categoryId: 'work'
     };
 
-    setTasks(prev => [task, ...prev]);
+    console.log('Adding todo:', todoData);
+    addTodo(todoData);
+    console.log('Current todos after adding:', todos);
     setQuickAddText('');
     setShowQuickAdd(false);
   };
 
   const toggleTaskStatus = (taskId: string) => {
-    setTasks(prev => prev.map(task => 
-      task.id === taskId 
-        ? { 
-            ...task, 
-            status: task.status === 'done' ? 'todo' : 'done' as any,
-            completedAt: task.status === 'todo' ? new Date() : undefined
-          }
-        : task
-    ));
+    const task = todos.find(t => t.id === taskId);
+    if (task) {
+      updateTodo(taskId, { 
+        completed: !task.completed,
+        completedAt: !task.completed ? new Date() : undefined
+      });
+    }
   };
 
   const startEditingTask = (task: Task) => {
@@ -328,18 +282,16 @@ export default function Todos() {
   const saveTaskEdit = (taskId: string) => {
     if (editTaskText.trim()) {
       const parsed = parseQuickAdd(editTaskText);
-      setTasks(prev => prev.map(task => 
-        task.id === taskId 
-          ? { 
-              ...task, 
-              title: parsed.title,
-              priority: parsed.priority as any,
-              dueDate: parsed.dueDate || task.dueDate,
-              projectId: parsed.projectId || task.projectId,
-              tags: parsed.tags.length > 0 ? parsed.tags : task.tags
-            }
-          : task
-      ));
+      const currentTodo = todos.find(t => t.id === taskId);
+      if (currentTodo) {
+        updateTodo(taskId, {
+          title: parsed.title,
+          priority: parsed.priority as any,
+          dueDate: parsed.dueDate || currentTodo.dueDate,
+          projectId: parsed.projectId || currentTodo.projectId,
+          tags: parsed.tags.length > 0 ? parsed.tags : currentTodo.tags
+        });
+      }
     }
     setEditingTask(null);
     setEditTaskText('');
@@ -422,21 +374,18 @@ export default function Todos() {
   const addSubtask = (parentId: string) => {
     if (!subtaskText.trim()) return;
     
-    const subtask: Task = {
-      id: Date.now().toString(),
+    const subtaskData = {
       title: subtaskText,
       description: '',
-      parentId,
-      priority: 'medium',
-      status: 'todo',
+      priority: 'medium' as const,
+      completed: false,
       estimatedTime: 25,
       actualTime: 0,
       tags: [],
-      category: 'work',
-      createdAt: new Date()
+      categoryId: 'work'
     };
 
-    setTasks(prev => [...prev, subtask]);
+    addSubtaskToStore(parentId, subtaskData);
     setSubtaskText('');
     setShowSubtaskForm(null);
   };
@@ -540,7 +489,10 @@ export default function Todos() {
             </div>
           ) : (
             <button
-              onClick={() => setShowQuickAdd(true)}
+              onClick={() => {
+                alert('Sidebar Add task clicked!');
+                setShowQuickAdd(true);
+              }}
               className="w-full flex items-center space-x-2 px-3 py-2.5 text-blue-600 hover:bg-blue-50 dark:hover:bg-slate-700 rounded-md transition-colors text-sm font-medium"
             >
               <Plus size={16} />
@@ -1768,7 +1720,10 @@ export default function Todos() {
                   <div className="px-6 py-4 border-t border-gray-100 dark:border-slate-700 bg-gray-50 dark:bg-slate-800">
                     {!showQuickAdd ? (
                       <button
-                        onClick={() => setShowQuickAdd(true)}
+                        onClick={() => {
+                          alert('Bottom Add task clicked!');
+                          setShowQuickAdd(true);
+                        }}
                         className="flex items-center space-x-2 text-blue-600 hover:text-blue-700 dark:text-blue-400 transition-colors text-sm font-medium"
                       >
                         <Plus size={16} />
@@ -1790,7 +1745,10 @@ export default function Todos() {
                         />
                         <div className="flex items-center space-x-3">
                           <button
-                            onClick={quickAddTask}
+                            onClick={() => {
+                              alert('Button clicked!');
+                              quickAddTask();
+                            }}
                             className="px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white rounded-md transition-colors font-medium"
                           >
                             Add task

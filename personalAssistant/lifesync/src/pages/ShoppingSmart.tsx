@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useAppStore } from '../stores/useAppStore';
 import { 
   Plus, 
   ShoppingCart, 
@@ -150,6 +151,15 @@ const STORE_TYPES = {
 };
 
 export default function ShoppingSmart() {
+  // Get shopping items from global store
+  const { 
+    shoppingItems, 
+    addShoppingItem, 
+    updateShoppingItem, 
+    deleteShoppingItem, 
+    toggleShoppingItem 
+  } = useAppStore();
+
   // Sample stores with ratings and preferences
   const [stores] = useState<Store[]>([
     {
@@ -273,70 +283,16 @@ export default function ShoppingSmart() {
     }
   ]);
 
-  // Master shopping list
-  const [masterList, setMasterList] = useState<ShoppingItem[]>([
-    {
-      id: '1',
-      name: 'Organic Bananas',
-      quantity: 6,
-      unit: 'pcs',
-      category: 'produce',
-      priority: 'medium',
-      purchased: false,
-      estimatedPrice: 4.99,
-      nutritionInfo: { organic: true },
-      bestStores: ['wholefoods', 'trader-joes'],
-      createdAt: new Date(),
-      updatedAt: new Date()
-    },
-    {
-      id: '2',
-      name: 'Basmati Rice',
-      quantity: 1,
-      unit: 'bag',
-      category: 'pantry',
-      priority: 'high',
-      purchased: false,
-      estimatedPrice: 8.99,
-      brand: '5kg bag',
-      bestStores: ['indian-store', 'costco'],
-      createdAt: new Date(),
-      updatedAt: new Date()
-    },
-    {
-      id: '3',
-      name: 'Paper Towels',
-      quantity: 1,
-      unit: 'pack',
-      category: 'household',
-      priority: 'low',
-      purchased: false,
-      estimatedPrice: 19.99,
-      bestStores: ['costco', 'trader-joes'],
-      createdAt: new Date(),
-      updatedAt: new Date()
-    },
-    {
-      id: '4',
-      name: 'Grass-fed Ground Beef',
-      quantity: 2,
-      unit: 'lbs',
-      category: 'meat',
-      priority: 'high',
-      purchased: false,
-      estimatedPrice: 25.99,
-      nutritionInfo: { organic: true },
-      bestStores: ['wholefoods', 'costco'],
-      createdAt: new Date(),
-      updatedAt: new Date()
-    }
-  ]);
+  // Use global shopping items as master list
+  const masterList = shoppingItems;
 
   // Store-specific lists (auto-generated from master list)
   const [storeLists, setStoreLists] = useState<ShoppingList[]>([]);
 
   const [activeView, setActiveView] = useState<'master' | 'stores' | 'distribute'>('master');
   const [showAddItem, setShowAddItem] = useState(false);
+  const [showEditItem, setShowEditItem] = useState(false);
+  const [editingItem, setEditingItem] = useState<ShoppingItem | null>(null);
   const [showStorePrefs, setShowStorePrefs] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedStores, setSelectedStores] = useState<string[]>([]);
@@ -354,6 +310,18 @@ export default function ShoppingSmart() {
     preferredStore: '' // New field for manual store preference
   });
 
+  const [editItem, setEditItem] = useState({
+    name: '',
+    quantity: 1,
+    unit: 'pcs',
+    category: 'other' as const,
+    priority: 'medium' as const,
+    estimatedPrice: '',
+    brand: '',
+    notes: '',
+    preferredStore: ''
+  });
+
   // Voice recognition state
   const [isListening, setIsListening] = useState(false);
   
@@ -367,9 +335,16 @@ export default function ShoppingSmart() {
   const [showLocationSuggestions, setShowLocationSuggestions] = useState(false);
   const [selectedItemForSuggestions, setSelectedItemForSuggestions] = useState<ShoppingItem | null>(null);
 
+  // Auto-populate distribute tab when master list changes
+  useEffect(() => {
+    if (shoppingItems.length > 0) {
+      distributeItemsToStores();
+    }
+  }, [shoppingItems]);
+
   // Smart distribution algorithm - now analyzes master list to determine optimal stores
   const distributeItemsToStores = () => {
-    const unpurchasedItems = masterList.filter(item => !item.purchased);
+    const unpurchasedItems = shoppingItems.filter(item => !item.purchased);
     if (unpurchasedItems.length === 0) {
       setStoreLists([]);
       setActiveView('stores');
@@ -771,6 +746,67 @@ export default function ShoppingSmart() {
     setShowLocationSuggestions(true);
   };
 
+  // Start editing an item
+  const startEditItem = (item: ShoppingItem) => {
+    setEditingItem(item);
+    setEditItem({
+      name: item.name,
+      quantity: item.quantity,
+      unit: item.unit || 'pcs',
+      category: item.category,
+      priority: item.priority,
+      estimatedPrice: item.estimatedPrice?.toString() || '',
+      brand: item.brand || '',
+      notes: item.notes || '',
+      preferredStore: item.assignedStore || ''
+    });
+    setShowEditItem(true);
+  };
+
+  // Update existing item
+  const updateExistingItem = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingItem || !editItem.name.trim()) return;
+
+    // Use preferred store if specified, otherwise use existing recommendations
+    let bestStores: string[];
+    if (editItem.preferredStore) {
+      const smartRecommendation = smartRecommendStores(editItem.name, editItem.category);
+      bestStores = [editItem.preferredStore, ...smartRecommendation.filter(id => id !== editItem.preferredStore)];
+    } else {
+      bestStores = editingItem.bestStores || smartRecommendStores(editItem.name, editItem.category);
+    }
+
+    const updatedData = {
+      name: editItem.name,
+      quantity: editItem.quantity,
+      unit: editItem.unit,
+      category: editItem.category,
+      priority: editItem.priority,
+      estimatedPrice: editItem.estimatedPrice ? parseFloat(editItem.estimatedPrice) : undefined,
+      brand: editItem.brand || undefined,
+      notes: editItem.notes || undefined,
+      bestStores: bestStores,
+      assignedStore: editItem.preferredStore || undefined,
+      updatedAt: new Date()
+    };
+
+    updateShoppingItem(editingItem.id, updatedData);
+    setShowEditItem(false);
+    setEditingItem(null);
+    setEditItem({
+      name: '',
+      quantity: 1,
+      unit: 'pcs',
+      category: 'other',
+      priority: 'medium',
+      estimatedPrice: '',
+      brand: '',
+      notes: '',
+      preferredStore: ''
+    });
+  };
+
   // Add item to master list
   const addItemToMaster = (e: React.FormEvent) => {
     e.preventDefault();
@@ -786,8 +822,7 @@ export default function ShoppingSmart() {
       bestStores = smartRecommendStores(newItem.name, newItem.category);
     }
 
-    const item: ShoppingItem = {
-      id: Date.now().toString(),
+    const item = {
       name: newItem.name,
       quantity: newItem.quantity,
       unit: newItem.unit,
@@ -800,11 +835,9 @@ export default function ShoppingSmart() {
       barcode: barcodeResult || undefined,
       bestStores: bestStores,
       assignedStore: newItem.preferredStore || undefined, // Pre-assign if user has preference
-      createdAt: new Date(),
-      updatedAt: new Date()
     };
 
-    setMasterList([...masterList, item]);
+    addShoppingItem(item);
     setNewItem({
       name: '',
       quantity: 1,
@@ -861,12 +894,12 @@ export default function ShoppingSmart() {
     return score;
   };
 
-  const filteredMasterItems = masterList.filter(item =>
+  const filteredMasterItems = shoppingItems.filter(item =>
     searchQuery === '' || item.name.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
-  const totalMasterItems = masterList.filter(item => !item.purchased).length;
-  const totalEstimatedCost = masterList.reduce((sum, item) => sum + (item.estimatedPrice || 0), 0);
+  const totalMasterItems = shoppingItems.filter(item => !item.purchased).length;
+  const totalEstimatedCost = shoppingItems.reduce((sum, item) => sum + (item.estimatedPrice || 0), 0);
 
   return (
     <div className="space-y-6">
@@ -1018,12 +1051,13 @@ export default function ShoppingSmart() {
                   item={item}
                   stores={stores}
                   onToggle={() => {
-                    setMasterList(masterList.map(i => 
-                      i.id === item.id ? { ...i, purchased: !i.purchased } : i
-                    ));
+                    toggleShoppingItem(item.id);
+                  }}
+                  onEdit={() => {
+                    startEditItem(item);
                   }}
                   onDelete={() => {
-                    setMasterList(masterList.filter(i => i.id !== item.id));
+                    deleteShoppingItem(item.id);
                   }}
                   onFindStores={() => showStoreSuggestions(item)}
                 />
@@ -1049,11 +1083,11 @@ export default function ShoppingSmart() {
                 {/* Current Master List Preview */}
                 <div className="bg-gray-50 rounded-lg p-4">
                   <h4 className="font-medium text-gray-900 mb-3">Items to Distribute</h4>
-                  {masterList.filter(item => !item.purchased).length === 0 ? (
+                  {shoppingItems.filter(item => !item.purchased).length === 0 ? (
                     <p className="text-gray-500 text-sm">No items in master list to distribute</p>
                   ) : (
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                      {masterList.filter(item => !item.purchased).slice(0, 6).map(item => (
+                      {shoppingItems.filter(item => !item.purchased).slice(0, 6).map(item => (
                         <div key={item.id} className="flex items-center space-x-2 text-sm">
                           <span>{CATEGORY_ICONS[item.category]}</span>
                           <span className="text-gray-900">{item.name}</span>
@@ -1064,9 +1098,9 @@ export default function ShoppingSmart() {
                           )}
                         </div>
                       ))}
-                      {masterList.filter(item => !item.purchased).length > 6 && (
+                      {shoppingItems.filter(item => !item.purchased).length > 6 && (
                         <div className="text-xs text-gray-500 col-span-2 text-center">
-                          +{masterList.filter(item => !item.purchased).length - 6} more items
+                          +{shoppingItems.filter(item => !item.purchased).length - 6} more items
                         </div>
                       )}
                     </div>
@@ -1137,7 +1171,7 @@ export default function ShoppingSmart() {
                 <div className="text-center">
                   <button
                     onClick={distributeItemsToStores}
-                    disabled={masterList.filter(item => !item.purchased).length === 0}
+                    disabled={shoppingItems.filter(item => !item.purchased).length === 0}
                     className="btn-primary flex items-center space-x-2 mx-auto disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <Zap size={16} />
@@ -1236,6 +1270,186 @@ export default function ShoppingSmart() {
                 <p>Or enter barcode manually in the add item form</p>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Item Modal */}
+      {showEditItem && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-xl p-6 w-full max-w-md max-h-[80vh] overflow-y-auto">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-lg font-semibold">Edit Item</h3>
+              <button
+                onClick={() => {
+                  setShowEditItem(false);
+                  setEditingItem(null);
+                }}
+                className="p-2 hover:bg-gray-100 rounded-md"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <form onSubmit={updateExistingItem} className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Item Name *
+                </label>
+                <input
+                  type="text"
+                  value={editItem.name}
+                  onChange={(e) => setEditItem(prev => ({ ...prev, name: e.target.value }))}
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                  placeholder="e.g., Organic Bananas"
+                  required
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Quantity
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={editItem.quantity}
+                    onChange={(e) => setEditItem(prev => ({ ...prev, quantity: parseInt(e.target.value) }))}
+                    className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Unit
+                  </label>
+                  <select
+                    value={editItem.unit}
+                    onChange={(e) => setEditItem(prev => ({ ...prev, unit: e.target.value }))}
+                    className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                  >
+                    <option value="pcs">pieces</option>
+                    <option value="lbs">pounds</option>
+                    <option value="oz">ounces</option>
+                    <option value="bottles">bottles</option>
+                    <option value="cartons">cartons</option>
+                    <option value="boxes">boxes</option>
+                    <option value="bags">bags</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Category
+                  </label>
+                  <select
+                    value={editItem.category}
+                    onChange={(e) => setEditItem(prev => ({ ...prev, category: e.target.value as any }))}
+                    className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                  >
+                    {Object.entries(CATEGORY_ICONS).map(([category, icon]) => (
+                      <option key={category} value={category}>
+                        {icon} {category.charAt(0).toUpperCase() + category.slice(1)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Priority
+                  </label>
+                  <select
+                    value={editItem.priority}
+                    onChange={(e) => setEditItem(prev => ({ ...prev, priority: e.target.value as any }))}
+                    className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                  >
+                    <option value="low">Low</option>
+                    <option value="medium">Medium</option>
+                    <option value="high">High</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Est. Price
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={editItem.estimatedPrice}
+                    onChange={(e) => setEditItem(prev => ({ ...prev, estimatedPrice: e.target.value }))}
+                    className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                    placeholder="$0.00"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Preferred Store (optional)
+                  </label>
+                  <select
+                    value={editItem.preferredStore}
+                    onChange={(e) => setEditItem(prev => ({ ...prev, preferredStore: e.target.value }))}
+                    className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                  >
+                    <option value="">AI will decide</option>
+                    {stores.map(store => (
+                      <option key={store.id} value={store.id}>
+                        {STORE_TYPES[store.type]} {store.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Brand (optional)
+                </label>
+                <input
+                  type="text"
+                  value={editItem.brand}
+                  onChange={(e) => setEditItem(prev => ({ ...prev, brand: e.target.value }))}
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                  placeholder="e.g., Organic Valley"
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Notes (optional)
+                </label>
+                <textarea
+                  value={editItem.notes}
+                  onChange={(e) => setEditItem(prev => ({ ...prev, notes: e.target.value }))}
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                  placeholder="Any special notes or preferences..."
+                  rows={2}
+                />
+              </div>
+
+              <div className="flex space-x-3 pt-4">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowEditItem(false);
+                    setEditingItem(null);
+                  }}
+                  className="flex-1 btn-secondary"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 btn-primary"
+                >
+                  Update Item
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
@@ -1538,11 +1752,10 @@ export default function ShoppingSmart() {
                           <button
                             onClick={() => {
                               // Add item to this store's list
-                              setMasterList(masterList.map(item => 
-                                item.id === selectedItemForSuggestions.id 
-                                  ? { ...item, assignedStore: store.id, bestStores: [store.id, ...(item.bestStores || [])] }
-                                  : item
-                              ));
+                              updateShoppingItem(selectedItemForSuggestions.id, {
+                                assignedStore: store.id, 
+                                bestStores: [store.id, ...(selectedItemForSuggestions.bestStores || [])]
+                              });
                               setShowLocationSuggestions(false);
                             }}
                             className="text-xs btn-primary px-3 py-1"
@@ -1584,12 +1797,14 @@ function MasterItemCard({
   item, 
   stores, 
   onToggle, 
+  onEdit,
   onDelete,
   onFindStores
 }: { 
   item: ShoppingItem;
   stores: Store[];
   onToggle: () => void; 
+  onEdit: () => void;
   onDelete: () => void; 
   onFindStores: () => void;
 }) {
@@ -1677,6 +1892,13 @@ function MasterItemCard({
             title="Find nearby stores"
           >
             <Navigation size={16} />
+          </button>
+          <button
+            onClick={onEdit}
+            className="p-1 text-gray-400 hover:text-blue-500 transition-colors"
+            title="Edit item"
+          >
+            <Edit3 size={16} />
           </button>
           <button
             onClick={onDelete}

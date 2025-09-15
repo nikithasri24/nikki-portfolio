@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useAppStore } from '../stores/useAppStore';
 import { 
   Plus, 
   Calendar,
@@ -227,8 +228,56 @@ export default function MealPlanning() {
   const [editingMeal, setEditingMeal] = useState<MealPlan | null>(null);
   const [showMultiDay, setShowMultiDay] = useState(false);
   const [selectedDays, setSelectedDays] = useState<boolean[]>(new Array(7).fill(false));
+  
+  // Global store
+  const { recipes, addRecipe, updateRecipe, deleteRecipe } = useAppStore();
 
-  // Sample recipes with flow charts
+  // Initialize sample recipes if store is empty
+  useEffect(() => {
+    if (recipes.length === 0) {
+      const sampleRecipes = [
+        {
+          name: 'Spaghetti Carbonara',
+          description: 'Classic Italian pasta with eggs, cheese, and pancetta',
+          cuisine: 'italian',
+          difficulty: 'medium',
+          prepTime: 15,
+          cookTime: 15,
+          servings: 4,
+          ingredients: [
+            { name: 'Spaghetti', amount: '400g', category: 'pantry' },
+            { name: 'Pancetta', amount: '150g', category: 'meat' },
+            { name: 'Eggs', amount: '4 large', category: 'dairy' },
+            { name: 'Parmesan cheese', amount: '100g', category: 'dairy' },
+            { name: 'Black pepper', amount: 'to taste', category: 'spices' }
+          ],
+          instructions: [
+            'Cook spaghetti according to package directions',
+            'Fry pancetta until crispy',
+            'Beat eggs and mix with grated parmesan',
+            'Toss hot pasta with pancetta and egg mixture',
+            'Season with black pepper and serve'
+          ],
+          tags: ['pasta', 'italian', 'quick'],
+          nutritionInfo: {
+            calories: 520,
+            protein: 28,
+            carbs: 48,
+            fat: 22,
+            fiber: 2
+          },
+          dietaryRestrictions: [],
+          sourceType: 'manual',
+          rating: 4.5
+        }
+      ];
+      
+      sampleRecipes.forEach(recipe => addRecipe(recipe));
+    }
+  }, [recipes, addRecipe]);
+
+  // Sample recipes with flow charts - now in global store
+  /*
   const [recipes, setRecipes] = useState<Recipe[]>([
     {
       id: '1',
@@ -345,6 +394,7 @@ export default function MealPlanning() {
       createdAt: new Date()
     }
   ]);
+  */
 
   // Sample meal plans with customizable columns
   const [weeklyPlans, setWeeklyPlans] = useState<WeeklyPlan[]>([
@@ -560,7 +610,7 @@ export default function MealPlanning() {
           createdAt: new Date()
         };
         
-        setRecipes([...recipes, newCustomRecipe]);
+        addRecipe(newCustomRecipe);
         finalRecipeId = newCustomRecipe.id;
       }
     }
@@ -676,7 +726,7 @@ export default function MealPlanning() {
       };
       
       // Add to recipes list
-      setRecipes([...recipes, importedRecipe]);
+      addRecipe(importedRecipe);
       setShowImportRecipe(false);
       setImportUrl('');
       

@@ -45,9 +45,34 @@ import {
   Upload,
   FileText,
   Zap,
-  Target
+  Target,
+  GripVertical,
+  Edit3
 } from 'lucide-react';
+import {
+  DndContext,
+  closestCenter,
+  closestCorners,
+  KeyboardSensor,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  useDroppable,
+  type DragEndEvent,
+  type CollisionDetection,
+  rectIntersection,
+} from '@dnd-kit/core';
+import {
+  arrayMove,
+  SortableContext,
+  sortableKeyboardCoordinates,
+  verticalListSortingStrategy,
+  useSortable,
+} from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
 import { format, isToday, addDays, isPast, startOfDay, endOfDay, startOfWeek, endOfWeek, startOfMonth, endOfMonth, eachDayOfInterval, isSameDay, isSameMonth } from 'date-fns';
+import { useApiTasks } from '../hooks/useApiTasks';
+import type { TaskData, ProjectData } from '../services/api';
 
 interface Task {
   id: string;
@@ -63,18 +88,11 @@ interface Task {
   createdAt: Date;
   completedAt?: Date;
   category: 'work' | 'personal' | 'learning' | 'creative' | 'health' | 'other';
-  parentId?: string;
-  dependsOn?: string[];
-  followUpTasks?: FollowUpTask[];
-  isWaitingFor?: string;
-  triggerDate?: Date;
-  isBlocked?: boolean;
-  reminder?: Date;
   notes?: string;
-  attachments?: string[];
   starred?: boolean;
   archived?: boolean;
-  assignedTo?: string;
+  deleted?: boolean;
+  followUpTasks?: FollowUpTask[];
 }
 
 interface FollowUpTask {
@@ -96,10 +114,159 @@ interface Project {
   color: string;
   status: 'active' | 'completed' | 'on_hold';
   icon: string;
+  createdAt: Date;
+}
+
+// Droppable Calendar Date Component
+interface DroppableCalendarDateProps {
+  id: string;
+  children: React.ReactNode;
+  className?: string;
+  onClick?: () => void;
+  style?: React.CSSProperties;
+}
+
+function DroppableCalendarDate({ id, children, className, onClick, style }: DroppableCalendarDateProps) {
+  const { setNodeRef, isOver } = useDroppable({
+    id,
+    data: {
+      type: 'calendar-date',
+    },
+  });
+
+  return (
+    <div
+      ref={setNodeRef}
+      className={`${className} ${isOver ? 'bg-blue-100 border-blue-300' : ''}`}
+      onClick={onClick}
+      style={style}
+    >
+      {children}
+    </div>
+  );
+}
+
+// Draggable Task Item Component for Calendar Sidebar
+interface DraggableTaskItemProps {
+  task: Task;
+  id: string;
+  onEdit: () => void;
+  onToggle: () => void;
+  isEditing?: boolean;
+  onSave?: (updates: Partial<Task>) => void;
+  onCancel?: () => void;
+}
+
+function DraggableTaskItem({ task, id, onEdit, onToggle }: DraggableTaskItemProps) {
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    transform,
+    isDragging,
+  } = useSortable({
+    id,
+    data: {
+      type: 'task',
+      task,
+    },
+  });
+
+  const style = {
+    transform: CSS.Transform.toString(transform),
+  };
+
+  const getPriorityColor = (priority: string) => {
+    switch (priority) {
+      case 'urgent': return 'bg-red-100 border-red-300 text-red-900';
+      case 'high': return 'bg-orange-100 border-orange-300 text-orange-900';
+      case 'medium': return 'bg-blue-100 border-blue-300 text-blue-900';
+      default: return 'bg-gray-100 border-gray-300 text-gray-900';
+    }
+  };
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={style}
+      {...attributes}
+      {...listeners}
+      className={`p-3 rounded-lg border-l-4 cursor-grab active:cursor-grabbing transition-all duration-200 hover:shadow-md ${
+        isDragging ? 'opacity-50 scale-105 shadow-lg' : ''
+      } ${getPriorityColor(task.priority)} ${
+        task.status === 'done' ? 'opacity-60 line-through' : ''
+      }`}
+    >
+      <div className="flex items-start space-x-2">
+        <button
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggle();
+          }}
+          className={`flex-shrink-0 w-4 h-4 rounded-sm border-2 transition-colors mt-0.5 ${
+            task.status === 'done'
+              ? 'bg-green-500 border-green-500'
+              : 'border-gray-400 hover:border-green-500 hover:bg-green-50'
+          }`}
+        >
+          {task.status === 'done' && (
+            <CheckCircle2 size={10} className="text-white m-0.5" />
+          )}
+        </button>
+        
+        <div className="flex-1 min-w-0">
+          <div className="font-medium text-sm truncate">{task.title}</div>
+          {task.description && (
+            <div className="text-xs mt-1 opacity-75 line-clamp-2">{task.description}</div>
+          )}
+          <div className="flex items-center space-x-2 mt-2">
+            {task.estimatedTime && (
+              <span className="text-xs opacity-60 flex items-center">
+                <Clock size={10} className="mr-1" />
+                {task.estimatedTime}m
+              </span>
+            )}
+            {task.tags && task.tags.length > 0 && (
+              <span className="text-xs opacity-60">
+                #{task.tags[0]}
+              </span>
+            )}
+          </div>
+        </div>
+        
+        <button
+          onClick={(e) => {
+            e.stopPropagation();
+            onEdit();
+          }}
+          className="opacity-0 group-hover:opacity-100 text-gray-400 hover:text-gray-600 transition-opacity"
+        >
+          <Edit3 size={12} />
+        </button>
+      </div>
+    </div>
+  );
 }
 
 export default function TodosWorkingFollowUp() {
-  const [currentView, setCurrentView] = useState<'today' | 'inbox' | 'upcoming' | 'waiting' | 'scheduled' | 'completed' | 'starred' | 'calendar'>('inbox');
+  // API hook for tasks and projects
+  const {
+    tasks: apiTasks,
+    projects: apiProjects,
+    loading,
+    error,
+    createTask: apiCreateTask,
+    updateTask: apiUpdateTask,
+    deleteTask: apiDeleteTask,
+    restoreTask: apiRestoreTask,
+    permanentlyDeleteTask: apiPermanentlyDeleteTask,
+    createProject: apiCreateProject,
+    updateProject: apiUpdateProject,
+    deleteProject: apiDeleteProject,
+    refreshData
+  } = useApiTasks();
+
+  const [currentView, setCurrentView] = useState<'today' | 'inbox' | 'upcoming' | 'waiting' | 'scheduled' | 'completed' | 'starred' | 'calendar' | 'trash' | 'archived'>('inbox');
   const [showQuickAdd, setShowQuickAdd] = useState(false);
   const [quickAddText, setQuickAddText] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
@@ -112,6 +279,8 @@ export default function TodosWorkingFollowUp() {
   const [editingTask, setEditingTask] = useState<string | null>(null);
   const [editTaskData, setEditTaskData] = useState<Partial<Task>>({});
   const [showTaskDetails, setShowTaskDetails] = useState<string | null>(null);
+  const [editingFocusTime, setEditingFocusTime] = useState<string | null>(null);
+  const [tempFocusTime, setTempFocusTime] = useState<number>(25);
   
   // Project management
   const [showProjectForm, setShowProjectForm] = useState(false);
@@ -125,6 +294,11 @@ export default function TodosWorkingFollowUp() {
   // Calendar view states
   const [calendarView, setCalendarView] = useState<'month' | 'week' | 'day'>('month');
   const [calendarDate, setCalendarDate] = useState(new Date());
+  
+  // Force month view on mount
+  useEffect(() => {
+    setCalendarView('month');
+  }, []);
   const [filters, setFilters] = useState({
     priority: 'all',
     status: 'all',
@@ -146,139 +320,78 @@ export default function TodosWorkingFollowUp() {
   const [selectedTasks, setSelectedTasks] = useState<Set<string>>(new Set());
   const [bulkMode, setBulkMode] = useState(false);
 
-  // Projects data with management
-  const [projects, setProjects] = useState<Project[]>([
-    {
-      id: '1',
-      name: 'Personal',
-      description: 'Personal tasks and goals',
-      color: '#6366f1',
-      status: 'active',
-      icon: '👤'
-    },
-    {
-      id: '2',
-      name: 'Work',
-      description: 'Work-related tasks',
-      color: '#10b981',
-      status: 'active',
-      icon: '💼'
-    },
-    {
-      id: '3',
-      name: 'Learning',
-      description: 'Learning and development',
-      color: '#f59e0b',
-      status: 'active',
-      icon: '📚'
-    },
-    {
-      id: '4',
-      name: 'Health',
-      description: 'Health and wellness',
-      color: '#ef4444',
-      status: 'active',
-      icon: '❤️'
-    }
-  ]);
+  // Drag and drop sensors
+  const sensors = useSensors(
+    useSensor(PointerSensor, {
+      activationConstraint: {
+        distance: 8,
+      },
+    }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
+    })
+  );
 
-  // Enhanced tasks data
-  const [tasks, setTasks] = useState<Task[]>([
-    {
-      id: '1',
-      title: 'Submit passport for renewal',
-      description: 'Drop off passport application at post office with all required documents',
-      priority: 'high',
-      status: 'waiting',
-      estimatedTime: 30,
-      actualTime: 0,
-      dueDate: new Date(),
-      projectId: '1',
-      tags: ['passport', 'immigration', 'urgent'],
-      category: 'personal',
-      createdAt: new Date(),
-      isWaitingFor: 'Passport renewal processing (10-14 days)',
-      starred: true,
-      followUpTasks: [
-        {
-          id: 'f1',
-          title: 'Book H1B renewal slot',
-          description: 'Schedule appointment for H1B visa renewal with new passport',
-          priority: 'urgent',
-          triggerCondition: 'immediate',
-          category: 'work',
-          estimatedTime: 45,
-          tags: ['visa', 'h1b', 'immigration']
-        },
-        {
-          id: 'f2',
-          title: 'Update passport info in HR system',
-          description: 'Provide new passport details to company HR',
-          priority: 'medium',
-          triggerCondition: 'immediate',
-          category: 'work',
-          estimatedTime: 15,
-          tags: ['hr', 'passport']
-        }
-      ]
-    },
-    {
-      id: '2',
-      title: 'Complete job interview',
-      description: 'Final round interview with hiring manager',
-      priority: 'high',
-      status: 'waiting',
-      estimatedTime: 60,
-      actualTime: 0,
-      dueDate: addDays(new Date(), 1),
-      projectId: '2',
-      tags: ['interview', 'job'],
-      category: 'work',
-      createdAt: new Date(),
-      isWaitingFor: 'Interview results (3-5 business days)',
-      followUpTasks: [
-        {
-          id: 'f3',
-          title: 'Negotiate salary package',
-          description: 'Discuss compensation and benefits if offer received',
-          priority: 'high',
-          triggerCondition: 'manual',
-          category: 'work',
-          estimatedTime: 30,
-          tags: ['negotiation', 'salary']
-        }
-      ]
-    },
-    {
-      id: '3',
-      title: 'Review quarterly reports',
-      description: 'Go through Q3 financial reports and prepare summary',
-      priority: 'medium',
-      status: 'todo',
-      estimatedTime: 60,
-      actualTime: 0,
-      dueDate: new Date(),
-      projectId: '2',
-      tags: ['finance', 'reports'],
-      category: 'work',
-      createdAt: new Date()
-    },
-    {
-      id: '4',
-      title: 'Morning workout',
-      description: '30 minute cardio session',
-      priority: 'low',
-      status: 'done',
-      estimatedTime: 30,
-      actualTime: 30,
-      dueDate: new Date(),
-      projectId: '4',
-      tags: ['exercise', 'morning'],
-      category: 'health',
-      createdAt: new Date(),
-      completedAt: new Date()
+  // Custom collision detection that prioritizes sidebar items
+  const customCollisionDetection: CollisionDetection = (args) => {
+    // First, check if we're colliding with any sidebar items
+    const sidebarCollisions = rectIntersection({
+      ...args,
+      droppableContainers: args.droppableContainers.filter(container => 
+        container.id.toString().startsWith('sidebar-')
+      )
+    });
+    
+    if (sidebarCollisions.length > 0) {
+      return sidebarCollisions;
     }
-  ]);
+
+    // Check for calendar date collisions
+    const calendarCollisions = rectIntersection({
+      ...args,
+      droppableContainers: args.droppableContainers.filter(container => 
+        container.id.toString().startsWith('calendar-date-') ||
+        container.id.toString().startsWith('calendar-hour-')
+      )
+    });
+    
+    if (calendarCollisions.length > 0) {
+      return calendarCollisions;
+    }
+
+    // If no special collisions, fall back to task reordering
+    return closestCenter(args);
+  };
+
+  // Convert API data to component format
+  const convertApiTaskToTask = (apiTask: TaskData): Task => {
+    return {
+      ...apiTask,
+      id: apiTask.id!,
+      dueDate: apiTask.due_date ? new Date(apiTask.due_date) : undefined,
+      createdAt: new Date(apiTask.created_at!),
+      completedAt: apiTask.completed_at ? new Date(apiTask.completed_at) : undefined,
+      projectId: apiTask.project_id || undefined,
+      estimatedTime: apiTask.estimated_time || 25,
+      actualTime: apiTask.actual_time || 0,
+      tags: apiTask.tags || [],
+      followUpTasks: []
+    };
+  };
+
+  const convertApiProjectToProject = (apiProject: ProjectData): Project => {
+    return {
+      ...apiProject,
+      id: apiProject.id!,
+      createdAt: new Date(apiProject.created_at!),
+      color: apiProject.color || '#6366f1',
+      icon: apiProject.icon || '📁'
+    };
+  };
+
+  // Convert API data to component format
+  const tasks = apiTasks.map(convertApiTaskToTask);
+  const projects = apiProjects.map(convertApiProjectToProject);
 
   // Pomodoro timer effect
   useEffect(() => {
@@ -298,47 +411,215 @@ export default function TodosWorkingFollowUp() {
         }));
         // Update actual time for task
         if (pomodoroTimer.taskId) {
-          setTasks(prev => prev.map(task => 
-            task.id === pomodoroTimer.taskId 
-              ? { ...task, actualTime: task.actualTime + 25 }
-              : task
-          ));
+          const task = tasks.find(t => t.id === pomodoroTimer.taskId);
+          if (task) {
+            const focusTime = task.estimatedTime || 25;
+            apiUpdateTask(pomodoroTimer.taskId, {
+              actual_time: task.actualTime + focusTime
+            }).catch(err => console.error('Failed to update task time:', err));
+          }
         }
       } else {
-        // Break finished
-        setPomodoroTimer(prev => ({ 
-          ...prev, 
-          timeLeft: 25 * 60, 
-          isBreak: false 
-        }));
+        // Break finished - return to the task's custom focus time
+        if (pomodoroTimer.taskId) {
+          const task = tasks.find(t => t.id === pomodoroTimer.taskId);
+          const focusTime = task?.estimatedTime || 25;
+          setPomodoroTimer(prev => ({ 
+            ...prev, 
+            timeLeft: focusTime * 60, 
+            isBreak: false 
+          }));
+        } else {
+          setPomodoroTimer(prev => ({ 
+            ...prev, 
+            timeLeft: 25 * 60, 
+            isBreak: false 
+          }));
+        }
       }
     }
     return () => clearInterval(interval);
-  }, [pomodoroTimer.isActive, pomodoroTimer.timeLeft, pomodoroTimer.isBreak, pomodoroTimer.taskId]);
+  }, [pomodoroTimer.isActive, pomodoroTimer.timeLeft, pomodoroTimer.isBreak, pomodoroTimer.taskId, tasks]);
+
+  // Drag and drop handlers
+  const handleDragStart = (event: any) => {
+    // console.log('Drag started:', event.active?.id);
+  };
+
+  const handleDragOver = (event: any) => {
+    const overId = event.over?.id;
+    // console.log('Drag over:', { active: event.active?.id, over: overId });
+    if (overId && overId.startsWith('sidebar-')) {
+      // console.log('Hovering over sidebar item:', overId);
+    }
+  };
+
+  const handleDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    // console.log('Drag ended:', { active: active?.id, over: over?.id });
+
+    if (!over) {
+      console.log('No drop target found');
+      return;
+    }
+
+    const overId = over.id as string;
+    
+    // Handle dropping on sidebar items (status/project changes)
+    if (overId.startsWith('sidebar-')) {
+      console.log('Dropping on sidebar item:', overId);
+      const draggedId = active.id as string;
+      const taskId = draggedId.startsWith('task-') ? draggedId.replace('task-', '') : draggedId;
+      
+      (async () => {
+        try {
+          if (overId === 'sidebar-waiting') {
+            console.log('Moving task to Waiting status');
+            await apiUpdateTask(taskId, { status: 'waiting' });
+          } else if (overId === 'sidebar-scheduled') {
+            console.log('Moving task to Scheduled status');
+            await apiUpdateTask(taskId, { status: 'scheduled' });
+          } else if (overId === 'sidebar-completed') {
+            console.log('Moving task to Completed status');
+            await apiUpdateTask(taskId, { status: 'done', completed_at: new Date().toISOString() });
+          } else if (overId === 'sidebar-archived') {
+            console.log('Archiving task');
+            await apiUpdateTask(taskId, { archived: true });
+          } else if (overId === 'sidebar-inbox') {
+            console.log('Moving task to Inbox status');
+            await apiUpdateTask(taskId, { status: 'todo' });
+          } else if (overId === 'sidebar-today') {
+            console.log('Setting task due date to today');
+            await apiUpdateTask(taskId, { due_date: new Date().toISOString() });
+          } else if (overId === 'sidebar-upcoming') {
+            console.log('Setting task due date to next week');
+            const nextWeek = new Date();
+            nextWeek.setDate(nextWeek.getDate() + 7);
+            await apiUpdateTask(taskId, { due_date: nextWeek.toISOString() });
+          } else if (overId === 'sidebar-calendar') {
+            console.log('Task moved to calendar - no action needed');
+          } else if (overId === 'sidebar-starred') {
+            console.log('Starring task');
+            await apiUpdateTask(taskId, { starred: true });
+          } else if (overId.startsWith('sidebar-project-')) {
+            const projectId = overId.replace('sidebar-project-', '');
+            console.log('Moving task to project:', projectId);
+            await apiUpdateTask(taskId, { project_id: projectId === 'none' ? null : projectId });
+          }
+        } catch (err) {
+          console.error('Failed to update task on drop:', err);
+        }
+      })();
+      return;
+    }
+
+    // Handle dropping on calendar dates
+    if (overId.startsWith('calendar-date-')) {
+      console.log('Dropping on calendar date:', overId);
+      const draggedId = active.id as string;
+      const taskId = draggedId.startsWith('task-') ? draggedId.replace('task-', '') : draggedId;
+      const dateStr = overId.replace('calendar-date-', '');
+      
+      (async () => {
+        try {
+          const newDueDate = new Date(dateStr);
+          // Preserve the original time if the task had one
+          const task = tasks.find(t => t.id === taskId);
+          if (task?.dueDate) {
+            const originalTime = new Date(task.dueDate);
+            newDueDate.setHours(originalTime.getHours(), originalTime.getMinutes());
+          }
+          
+          await apiUpdateTask(taskId, { 
+            due_date: newDueDate.toISOString(),
+            status: task?.status === 'scheduled' ? 'todo' : task?.status
+          });
+          console.log('Task moved to new date:', newDueDate.toISOString());
+        } catch (err) {
+          console.error('Failed to update task date on drop:', err);
+        }
+      })();
+      return;
+    }
+
+    // Handle dropping on calendar dates (for month view)
+    if (overId.startsWith('calendar-date-')) {
+      console.log('Dropping on calendar date:', overId);
+      const draggedId = active.id as string;
+      const taskId = draggedId.startsWith('task-') ? draggedId.replace('task-', '') : draggedId;
+      const dateStr = overId.replace('calendar-date-', '');
+      
+      (async () => {
+        try {
+          const newDueDate = new Date(dateStr);
+          newDueDate.setHours(9, 0, 0, 0); // Default to 9 AM
+          
+          await apiUpdateTask(taskId, { 
+            due_date: newDueDate.toISOString(),
+            status: 'todo'
+          });
+          console.log('Task moved to new date:', newDueDate.toISOString());
+        } catch (err) {
+          console.error('Failed to update task date on drop:', err);
+        }
+      })();
+      return;
+    }
+
+    // Handle dropping on calendar hours (for week/day view)
+    if (overId.startsWith('calendar-hour-')) {
+      console.log('Dropping on calendar hour:', overId);
+      const draggedId = active.id as string;
+      const taskId = draggedId.startsWith('task-') ? draggedId.replace('task-', '') : draggedId;
+      const [, , dateStr, hourStr] = overId.split('-');
+      
+      (async () => {
+        try {
+          const newDueDate = new Date(dateStr);
+          newDueDate.setHours(parseInt(hourStr), 0, 0, 0);
+          
+          await apiUpdateTask(taskId, { 
+            due_date: newDueDate.toISOString(),
+            status: 'todo'
+          });
+          console.log('Task moved to new date and time:', newDueDate.toISOString());
+        } catch (err) {
+          console.error('Failed to update task time on drop:', err);
+        }
+      })();
+      return;
+    }
+
+    // Handle reordering within the task list (not implemented with database yet)
+    if (active.id !== over.id) {
+      console.log('Task reordering not implemented with database yet');
+      // TODO: Implement task ordering with position field in database
+    }
+  };
 
   // Task management functions
-  const quickAddTask = () => {
+  const quickAddTask = async () => {
     if (!quickAddText.trim()) return;
     
-    const parsed = parseQuickAdd(quickAddText);
-    const task: Task = {
-      id: Date.now().toString(),
-      title: parsed.title,
-      description: '',
-      priority: parsed.priority as any,
-      status: 'todo',
-      estimatedTime: 25,
-      actualTime: 0,
-      dueDate: parsed.dueDate,
-      projectId: parsed.projectId,
-      tags: parsed.tags,
-      category: 'work',
-      createdAt: new Date()
-    };
-
-    setTasks(prev => [task, ...prev]);
-    setQuickAddText('');
-    setShowQuickAdd(false);
+    try {
+      const parsed = parseQuickAdd(quickAddText);
+      await apiCreateTask({
+        title: parsed.title,
+        description: '',
+        priority: parsed.priority as any,
+        status: 'todo',
+        estimated_time: 25,
+        actual_time: 0,
+        due_date: parsed.dueDate?.toISOString(),
+        project_id: parsed.projectId || (selectedProject !== 'all' ? selectedProject : undefined),
+        tags: parsed.tags,
+        category: 'work'
+      });
+      setQuickAddText('');
+      setShowQuickAdd(false);
+    } catch (err) {
+      console.error('Failed to create task:', err);
+    }
   };
 
   const parseQuickAdd = (text: string) => {
@@ -384,83 +665,121 @@ export default function TodosWorkingFollowUp() {
     return { title, priority, dueDate, projectId, tags };
   };
 
-  const toggleTaskStatus = (taskId: string) => {
-    setTasks(prev => {
-      const updatedTasks = prev.map(task => {
-        if (task.id === taskId) {
-          const newStatus = task.status === 'done' ? 'todo' : 'done';
-          const updatedTask = {
-            ...task,
-            status: newStatus as any,
-            completedAt: newStatus === 'done' ? new Date() : undefined
-          };
-          
-          // If task is completed and has follow-ups, create them
-          if (newStatus === 'done' && task.followUpTasks) {
-            const newFollowUpTasks = task.followUpTasks.map(followUp => ({
-              id: Date.now().toString() + Math.random(),
-              title: followUp.title,
-              description: followUp.description,
-              priority: followUp.priority,
-              status: followUp.triggerCondition === 'immediate' ? 'todo' : 'scheduled' as any,
-              estimatedTime: followUp.estimatedTime,
-              actualTime: 0,
-              tags: followUp.tags,
-              category: followUp.category,
-              createdAt: new Date(),
-              dueDate: followUp.daysAfter ? addDays(new Date(), followUp.daysAfter) : undefined,
-              projectId: task.projectId,
-              dependsOn: [taskId]
-            }));
-            
-            setTimeout(() => {
-              setTasks(current => [...current, ...newFollowUpTasks]);
-            }, 500);
-          }
-          
-          return updatedTask;
-        }
-        return task;
+  const toggleTaskStatus = async (taskId: string) => {
+    try {
+      const task = tasks.find(t => t.id === taskId);
+      if (!task) return;
+      
+      const newStatus = task.status === 'done' ? 'todo' : 'done';
+      await apiUpdateTask(taskId, {
+        status: newStatus,
+        completed_at: newStatus === 'done' ? new Date().toISOString() : undefined
       });
       
-      return updatedTasks;
-    });
-  };
-
-  const deleteTask = (taskId: string) => {
-    setTasks(prev => prev.filter(task => task.id !== taskId && task.parentId !== taskId));
-    setSelectedTasks(prev => {
-      const newSet = new Set(prev);
-      newSet.delete(taskId);
-      return newSet;
-    });
-  };
-
-  const duplicateTask = (taskId: string) => {
-    const task = tasks.find(t => t.id === taskId);
-    if (task) {
-      const newTask = {
-        ...task,
-        id: Date.now().toString(),
-        title: `${task.title} (Copy)`,
-        status: 'todo' as any,
-        completedAt: undefined,
-        createdAt: new Date()
-      };
-      setTasks(prev => [newTask, ...prev]);
+      // If task is completed and has follow-ups, create them
+      if (newStatus === 'done' && task.followUpTasks) {
+        for (const followUp of task.followUpTasks) {
+          await apiCreateTask({
+            title: followUp.title,
+            description: followUp.description,
+            priority: followUp.priority,
+            status: followUp.triggerCondition === 'immediate' ? 'todo' : 'scheduled',
+            estimated_time: followUp.estimatedTime,
+            actual_time: 0,
+            tags: followUp.tags,
+            category: followUp.category,
+            due_date: followUp.daysAfter ? addDays(new Date(), followUp.daysAfter).toISOString() : undefined,
+            project_id: task.projectId
+          });
+        }
+      }
+    } catch (err) {
+      console.error('Failed to toggle task status:', err);
     }
   };
 
-  const archiveTask = (taskId: string) => {
-    setTasks(prev => prev.map(task => 
-      task.id === taskId ? { ...task, archived: true } : task
-    ));
+  const deleteTask = async (taskId: string) => {
+    try {
+      await apiDeleteTask(taskId);
+      setSelectedTasks(prev => {
+        const newSet = new Set(prev);
+        newSet.delete(taskId);
+        return newSet;
+      });
+    } catch (err) {
+      console.error('Failed to delete task:', err);
+    }
   };
 
-  const toggleStarTask = (taskId: string) => {
-    setTasks(prev => prev.map(task => 
-      task.id === taskId ? { ...task, starred: !task.starred } : task
-    ));
+  const restoreTask = async (taskId: string) => {
+    try {
+      await apiRestoreTask(taskId);
+    } catch (err) {
+      console.error('Failed to restore task:', err);
+    }
+  };
+
+  const permanentlyDeleteTask = async (taskId: string) => {
+    try {
+      await apiPermanentlyDeleteTask(taskId);
+      setSelectedTasks(prev => {
+        const newSet = new Set(prev);
+        newSet.delete(taskId);
+        return newSet;
+      });
+    } catch (err) {
+      console.error('Failed to permanently delete task:', err);
+    }
+  };
+
+  const duplicateTask = async (taskId: string) => {
+    try {
+      const task = tasks.find(t => t.id === taskId);
+      if (task) {
+        await apiCreateTask({
+          title: `${task.title} (Copy)`,
+          description: task.description,
+          priority: task.priority,
+          status: 'todo',
+          estimated_time: task.estimatedTime,
+          actual_time: 0,
+          due_date: task.dueDate?.toISOString(),
+          project_id: task.projectId,
+          tags: task.tags,
+          category: task.category,
+          notes: task.notes
+        });
+      }
+    } catch (err) {
+      console.error('Failed to duplicate task:', err);
+    }
+  };
+
+  const archiveTask = async (taskId: string) => {
+    try {
+      await apiUpdateTask(taskId, { archived: true });
+    } catch (err) {
+      console.error('Failed to archive task:', err);
+    }
+  };
+
+  const unarchiveTask = async (taskId: string) => {
+    try {
+      await apiUpdateTask(taskId, { archived: false });
+    } catch (err) {
+      console.error('Failed to unarchive task:', err);
+    }
+  };
+
+  const toggleStarTask = async (taskId: string) => {
+    try {
+      const task = tasks.find(t => t.id === taskId);
+      if (task) {
+        await apiUpdateTask(taskId, { starred: !task.starred });
+      }
+    } catch (err) {
+      console.error('Failed to toggle star:', err);
+    }
   };
 
   const startEditingTask = (task: Task) => {
@@ -477,15 +796,25 @@ export default function TodosWorkingFollowUp() {
     });
   };
 
-  const saveTaskEdit = () => {
+  const saveTaskEdit = async () => {
     if (editingTask) {
-      setTasks(prev => prev.map(task => 
-        task.id === editingTask 
-          ? { ...task, ...editTaskData }
-          : task
-      ));
-      setEditingTask(null);
-      setEditTaskData({});
+      try {
+        const updates: any = {};
+        if (editTaskData.title !== undefined) updates.title = editTaskData.title;
+        if (editTaskData.description !== undefined) updates.description = editTaskData.description;
+        if (editTaskData.priority !== undefined) updates.priority = editTaskData.priority;
+        if (editTaskData.dueDate !== undefined) updates.due_date = editTaskData.dueDate?.toISOString();
+        if (editTaskData.projectId !== undefined) updates.project_id = editTaskData.projectId;
+        if (editTaskData.tags !== undefined) updates.tags = editTaskData.tags;
+        if (editTaskData.estimatedTime !== undefined) updates.estimated_time = editTaskData.estimatedTime;
+        if (editTaskData.notes !== undefined) updates.notes = editTaskData.notes;
+        
+        await apiUpdateTask(editingTask, updates);
+        setEditingTask(null);
+        setEditTaskData({});
+      } catch (err) {
+        console.error('Failed to save task edit:', err);
+      }
     }
   };
 
@@ -494,26 +823,57 @@ export default function TodosWorkingFollowUp() {
     setEditTaskData({});
   };
 
-  // Project management functions
-  const addProject = () => {
-    if (!newProjectData.name.trim()) return;
-    
-    const project: Project = {
-      id: Date.now().toString(),
-      ...newProjectData,
-      status: 'active'
-    };
-    
-    setProjects(prev => [...prev, project]);
-    setNewProjectData({ name: '', description: '', color: '#6366f1', icon: '📁' });
-    setShowProjectForm(false);
+  // Focus time management functions
+  const startEditingFocusTime = (taskId: string, currentTime: number) => {
+    console.log('Starting focus time edit for task:', taskId, 'current time:', currentTime);
+    setEditingFocusTime(taskId);
+    setTempFocusTime(currentTime);
   };
 
-  const deleteProject = (projectId: string) => {
-    setProjects(prev => prev.filter(p => p.id !== projectId));
-    setTasks(prev => prev.map(task => 
-      task.projectId === projectId ? { ...task, projectId: undefined } : task
-    ));
+  const saveFocusTime = async (taskId: string) => {
+    try {
+      await apiUpdateTask(taskId, { estimated_time: tempFocusTime });
+      setEditingFocusTime(null);
+    } catch (err) {
+      console.error('Failed to update focus time:', err);
+    }
+  };
+
+  const cancelFocusTimeEdit = () => {
+    setEditingFocusTime(null);
+    setTempFocusTime(25);
+  };
+
+  // Project management functions
+  const addProject = async () => {
+    if (!newProjectData.name.trim()) return;
+    
+    try {
+      await apiCreateProject({
+        name: newProjectData.name,
+        description: newProjectData.description,
+        color: newProjectData.color,
+        status: 'active',
+        icon: newProjectData.icon
+      });
+      setNewProjectData({ name: '', description: '', color: '#6366f1', icon: '📁' });
+      setShowProjectForm(false);
+    } catch (err) {
+      console.error('Failed to create project:', err);
+    }
+  };
+
+  const deleteProject = async (projectId: string) => {
+    try {
+      await apiDeleteProject(projectId);
+      // Update tasks that reference this project
+      const tasksToUpdate = tasks.filter(task => task.projectId === projectId);
+      for (const task of tasksToUpdate) {
+        await apiUpdateTask(task.id, { project_id: null });
+      }
+    } catch (err) {
+      console.error('Failed to delete project:', err);
+    }
   };
 
   // Filtering and sorting functions
@@ -587,34 +947,42 @@ export default function TodosWorkingFollowUp() {
   // View-specific task getters
   const getTodayTasks = () => {
     return tasks.filter(task => 
-      task.dueDate && isToday(task.dueDate) && task.status !== 'done' && !task.archived
+      task.dueDate && isToday(task.dueDate) && task.status !== 'done' && !task.archived && !task.deleted
     );
   };
 
   const getUpcomingTasks = () => {
     return tasks.filter(task => 
-      task.dueDate && task.dueDate > new Date() && task.status !== 'done' && !task.archived
+      task.dueDate && task.dueDate > new Date() && task.status !== 'done' && !task.archived && !task.deleted
     ).sort((a, b) => new Date(a.dueDate!).getTime() - new Date(b.dueDate!).getTime());
   };
 
   const getInboxTasks = () => {
-    return tasks.filter(task => task.status === 'todo' && !task.archived);
+    return tasks.filter(task => task.status !== 'done' && !task.archived && !task.deleted);
   };
   
   const getWaitingTasks = () => {
-    return tasks.filter(task => task.status === 'waiting' && !task.archived);
+    return tasks.filter(task => task.status === 'waiting' && !task.archived && !task.deleted);
   };
   
   const getScheduledTasks = () => {
-    return tasks.filter(task => task.status === 'scheduled' && !task.archived);
+    return tasks.filter(task => task.status === 'scheduled' && !task.archived && !task.deleted);
   };
 
   const getCompletedTasks = () => {
-    return tasks.filter(task => task.status === 'done' && !task.archived);
+    return tasks.filter(task => task.status === 'done' && !task.archived && !task.deleted);
   };
 
   const getStarredTasks = () => {
-    return tasks.filter(task => task.starred && !task.archived);
+    return tasks.filter(task => task.starred && !task.archived && !task.deleted);
+  };
+
+  const getArchivedTasks = () => {
+    return tasks.filter(task => task.archived && !task.deleted);
+  };
+
+  const getDeletedTasks = () => {
+    return tasks.filter(task => task.deleted).sort((a, b) => new Date(b.deletedAt!).getTime() - new Date(a.deletedAt!).getTime());
   };
 
   const getTasksToShow = () => {
@@ -637,6 +1005,12 @@ export default function TodosWorkingFollowUp() {
         break;
       case 'starred':
         tasksToShow = getStarredTasks();
+        break;
+      case 'trash':
+        tasksToShow = getDeletedTasks();
+        break;
+      case 'archived':
+        tasksToShow = getArchivedTasks();
         break;
       case 'inbox':
       default:
@@ -673,31 +1047,44 @@ export default function TodosWorkingFollowUp() {
     setSelectedTasks(new Set());
   };
 
-  const bulkDeleteTasks = () => {
-    setTasks(prev => prev.filter(task => !selectedTasks.has(task.id)));
-    setSelectedTasks(new Set());
+  const bulkDeleteTasks = async () => {
+    try {
+      const promises = Array.from(selectedTasks).map(taskId => dbDeleteTask(taskId));
+      await Promise.all(promises);
+      setSelectedTasks(new Set());
+    } catch (err) {
+      console.error('Failed to bulk delete tasks:', err);
+    }
   };
 
-  const bulkArchiveTasks = () => {
-    setTasks(prev => prev.map(task => 
-      selectedTasks.has(task.id) ? { ...task, archived: true } : task
-    ));
-    setSelectedTasks(new Set());
+  const bulkArchiveTasks = async () => {
+    try {
+      const promises = Array.from(selectedTasks).map(taskId => apiUpdateTask(taskId, { archived: true }));
+      await Promise.all(promises);
+      setSelectedTasks(new Set());
+    } catch (err) {
+      console.error('Failed to bulk archive tasks:', err);
+    }
   };
 
-  const bulkUpdateProject = (projectId: string) => {
-    setTasks(prev => prev.map(task => 
-      selectedTasks.has(task.id) ? { ...task, projectId } : task
-    ));
-    setSelectedTasks(new Set());
+  const bulkUpdateProject = async (projectId: string) => {
+    try {
+      const promises = Array.from(selectedTasks).map(taskId => apiUpdateTask(taskId, { project_id: projectId }));
+      await Promise.all(promises);
+      setSelectedTasks(new Set());
+    } catch (err) {
+      console.error('Failed to bulk update project:', err);
+    }
   };
 
   // Pomodoro functions
   const startPomodoro = (taskId: string) => {
+    const task = tasks.find(t => t.id === taskId);
+    const focusTime = task?.estimatedTime || 25;
     setPomodoroTimer(prev => ({ 
       ...prev, 
       taskId, 
-      timeLeft: 25 * 60, 
+      timeLeft: focusTime * 60, 
       isActive: true, 
       isBreak: false 
     }));
@@ -757,10 +1144,466 @@ export default function TodosWorkingFollowUp() {
     };
   };
 
+  // Droppable Sidebar Item Component
+  const DroppableSidebarItem = ({ id, children, className, onClick }: {
+    id: string;
+    children: React.ReactNode;
+    className?: string;
+    onClick?: () => void;
+  }) => {
+    const { isOver, setNodeRef } = useDroppable({
+      id: id,
+    });
+
+    // console.log('DroppableSidebarItem rendered with id:', id, 'isOver:', isOver);
+
+    return (
+      <div
+        ref={setNodeRef}
+        className={`${className} ${isOver ? 'bg-blue-100 dark:bg-blue-900 border-blue-300 dark:border-blue-700' : ''} transition-colors border-2 border-transparent relative z-50`}
+        onClick={onClick}
+        style={{ 
+          minHeight: '40px',
+          pointerEvents: 'auto',
+          position: 'relative'
+        }}
+      >
+        {children}
+      </div>
+    );
+  };
+
+  // Droppable Calendar Date Component
+  const DroppableCalendarDate = ({ id, children, className, ...props }: {
+    id: string;
+    children: React.ReactNode;
+    className?: string;
+    [key: string]: any;
+  }) => {
+    const { isOver, setNodeRef } = useDroppable({
+      id: id,
+    });
+
+    return (
+      <div
+        ref={setNodeRef}
+        className={`${className} ${isOver ? 'bg-blue-50 dark:bg-blue-900/30 ring-2 ring-blue-300 dark:ring-blue-600' : ''} transition-all duration-200`}
+        {...props}
+      >
+        {children}
+      </div>
+    );
+  };
+
+  // Droppable Calendar Hour Component
+  const DroppableCalendarHour = ({ id, children, className, ...props }: {
+    id: string;
+    children: React.ReactNode;
+    className?: string;
+    [key: string]: any;
+  }) => {
+    const { isOver, setNodeRef } = useDroppable({
+      id: id,
+    });
+
+    return (
+      <div
+        ref={setNodeRef}
+        className={`${className} ${isOver ? 'bg-blue-50 dark:bg-blue-900/30 ring-1 ring-blue-300 dark:ring-blue-600' : ''} transition-all duration-200`}
+        {...props}
+      >
+        {children}
+      </div>
+    );
+  };
+
+  // Sortable Task Item Component
+  const SortableTaskItem = ({ task, project, dependencyStatus, isSelected }: {
+    task: Task;
+    project?: Project;
+    dependencyStatus: any;
+    isSelected: boolean;
+  }) => {
+    const {
+      attributes,
+      listeners,
+      setNodeRef,
+      transform,
+      transition,
+      isDragging,
+    } = useSortable({ 
+      id: task.id,
+      data: {
+        type: 'task',
+        task: task
+      }
+    });
+
+    const style = {
+      transform: CSS.Transform.toString(transform),
+      transition,
+      opacity: isDragging ? 0.5 : 1,
+      zIndex: isDragging ? 100 : 1,
+    };
+
+    return (
+      <div
+        ref={setNodeRef}
+        style={style}
+        className="group px-6 py-4 hover:bg-gray-50 dark:hover:bg-slate-800 transition-colors border-b border-gray-100 dark:border-slate-700 relative"
+      >
+        <div className="flex items-start">
+          {/* Drag Handle */}
+          <div
+            {...attributes}
+            {...listeners}
+            className="mt-2 mr-3 p-3 text-gray-400 hover:text-gray-600 cursor-grab active:cursor-grabbing hover:bg-gray-100 dark:hover:bg-slate-700 rounded transition-colors touch-none select-none bg-gray-50 dark:bg-slate-700"
+            style={{ touchAction: 'none' }}
+          >
+            <GripVertical size={20} />
+          </div>
+
+          {/* Bulk selection checkbox */}
+          {bulkMode && (
+            <input
+              type="checkbox"
+              checked={isSelected}
+              onChange={() => toggleTaskSelection(task.id)}
+              className="mt-2 mr-3 w-4 h-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500"
+            />
+          )}
+
+          {/* Status Checkbox */}
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              toggleTaskStatus(task.id);
+            }}
+            disabled={dependencyStatus?.isBlocked}
+            className={`mt-1 mr-4 w-5 h-5 rounded border-2 flex items-center justify-center transition-all ${
+              dependencyStatus?.isBlocked ? 'opacity-50 cursor-not-allowed border-gray-300' :
+              task.status === 'done'
+                ? 'bg-blue-500 border-blue-500 text-white'
+                : task.status === 'waiting' 
+                ? 'border-orange-400 bg-orange-50'
+                : task.status === 'scheduled'
+                ? 'border-purple-400 bg-purple-50'
+                : task.status === 'in_progress'
+                ? 'border-blue-400 bg-blue-50'
+                : (() => {
+                    switch (task.priority) {
+                      case 'urgent': return 'border-red-400 hover:border-red-500 hover:bg-red-50';
+                      case 'high': return 'border-orange-400 hover:border-orange-500 hover:bg-orange-50';
+                      case 'medium': return 'border-blue-400 hover:border-blue-500 hover:bg-blue-50';
+                      default: return 'border-gray-300 hover:border-gray-400 hover:bg-gray-50';
+                    }
+                  })()
+            }`}
+          >
+            {task.status === 'done' && <CheckCircle size={12} />}
+            {task.status === 'waiting' && <Clock size={12} className="text-orange-600" />}
+            {task.status === 'scheduled' && <CalendarDays size={12} className="text-purple-600" />}
+            {task.status === 'in_progress' && <Play size={12} className="text-blue-600" />}
+            {dependencyStatus?.isBlocked && <AlertCircle size={12} className="text-gray-400" />}
+          </button>
+
+          {/* Task Content - Rest of the existing task content */}
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center space-x-2 mb-2">
+              {editingTask === task.id ? (
+                <input
+                  type="text"
+                  value={editTaskData.title || ''}
+                  onChange={(e) => setEditTaskData(prev => ({ ...prev, title: e.target.value }))}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') saveTaskEdit();
+                    if (e.key === 'Escape') cancelTaskEdit();
+                  }}
+                  className="flex-1 text-base font-normal border border-blue-300 rounded px-2 py-1 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  autoFocus
+                />
+              ) : (
+                <span className={`text-base cursor-pointer font-normal ${
+                  task.status === 'done' ? 'line-through text-gray-400' : 
+                  dependencyStatus?.isBlocked ? 'text-gray-500' :
+                  'text-gray-800 dark:text-white'
+                }`}>
+                  {task.title}
+                </span>
+              )}
+              
+              {/* Task badges and indicators */}
+              {task.starred && (
+                <Star className="w-4 h-4 text-yellow-500 fill-current" />
+              )}
+              
+              {task.status !== 'todo' && task.status !== 'done' && (
+                <span className={`px-2 py-1 rounded-full text-xs font-medium ${getStatusColor(task.status)}`}>
+                  {task.status === 'waiting' ? 'Waiting' : 
+                   task.status === 'scheduled' ? 'Scheduled' :
+                   task.status === 'in_progress' ? 'In Progress' : task.status}
+                </span>
+              )}
+              
+              {task.priority !== 'low' && (
+                <span className={`px-2 py-1 rounded-full text-xs font-medium ${getPriorityColor(task.priority)}`}>
+                  {task.priority}
+                </span>
+              )}
+            </div>
+
+            {/* Rest of task content would go here - description, metadata, actions, etc. */}
+            {/* For brevity, I'm including key elements */}
+            
+            {task.description && (
+              <p className="text-sm text-gray-600 dark:text-slate-400 mb-2">{task.description}</p>
+            )}
+            
+            {/* Task metadata */}
+            <div className="flex items-center space-x-4 text-xs text-gray-500 dark:text-slate-400">
+              {task.dueDate && (
+                <span className={`flex items-center space-x-1.5 px-2 py-1 rounded ${
+                  isPast(task.dueDate) && task.status !== 'done' ? 'text-red-600 bg-red-50' :
+                  isToday(task.dueDate) ? 'text-green-600 bg-green-50' : 'text-gray-600 bg-gray-50'
+                }`}>
+                  <CalendarDays size={12} />
+                  <span className="font-medium">
+                    {isPast(task.dueDate) && task.status !== 'done' ? 'Overdue' :
+                     isToday(task.dueDate) ? 'Today' : format(task.dueDate, 'MMM d')}
+                  </span>
+                </span>
+              )}
+              
+              {project && (
+                <span className="flex items-center space-x-1.5 px-2 py-1 bg-gray-100 dark:bg-slate-700 rounded">
+                  <div className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: project.color }}></div>
+                  <span className="text-gray-700 dark:text-gray-300 font-medium">{project.name}</span>
+                </span>
+              )}
+              
+              {/* Focus time setting */}
+              {editingFocusTime === task.id ? (
+                <div className="flex items-center space-x-2 px-2 py-1 bg-blue-50 dark:bg-blue-900 rounded">
+                  <Timer size={12} className="text-blue-600" />
+                  <input
+                    type="number"
+                    value={tempFocusTime}
+                    onChange={(e) => setTempFocusTime(parseInt(e.target.value) || 25)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') saveFocusTime(task.id);
+                      if (e.key === 'Escape') cancelFocusTimeEdit();
+                    }}
+                    className="w-16 text-xs bg-white dark:bg-slate-800 border border-blue-300 dark:border-blue-600 rounded px-1 py-0.5 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                    min="5"
+                    max="120"
+                    autoFocus
+                  />
+                  <span className="text-xs text-blue-700 dark:text-blue-300">min</span>
+                  <button
+                    onClick={() => saveFocusTime(task.id)}
+                    className="p-0.5 text-green-600 hover:text-green-800 transition-colors"
+                    title="Save"
+                  >
+                    <CheckCircle size={12} />
+                  </button>
+                  <button
+                    onClick={cancelFocusTimeEdit}
+                    className="p-0.5 text-gray-400 hover:text-gray-600 transition-colors"
+                    title="Cancel"
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+              ) : (
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    console.log('Focus time button clicked for task:', task.id, 'current time:', task.estimatedTime);
+                    startEditingFocusTime(task.id, task.estimatedTime);
+                  }}
+                  className="flex items-center space-x-1.5 px-2 py-1 bg-gray-100 dark:bg-slate-700 rounded hover:bg-gray-200 dark:hover:bg-slate-600 transition-colors cursor-pointer"
+                  title="Click to edit focus time"
+                >
+                  <Timer size={12} className="text-gray-600 dark:text-gray-300" />
+                  <span className="font-medium text-gray-700 dark:text-gray-300">{task.estimatedTime}m</span>
+                </button>
+              )}
+
+              {task.tags.map((tag, index) => (
+                <span 
+                  key={index} 
+                  className="inline-flex items-center px-2 py-1 rounded bg-blue-50 dark:bg-slate-700 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-slate-600 transition-colors"
+                >
+                  <span className="text-blue-500 mr-1 text-xs">#</span>
+                  <span className="font-medium">{tag}</span>
+                </span>
+              ))}
+            </div>
+          </div>
+
+          {/* Actions */}
+          <div className="flex items-center space-x-1 opacity-0 group-hover:opacity-100 transition-opacity ml-3">
+            {task.deleted ? (
+              // Trash view actions
+              <>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    restoreTask(task.id);
+                  }}
+                  className="p-1.5 hover:bg-gray-100 dark:hover:bg-slate-700 rounded-md text-gray-400 hover:text-green-600 transition-colors"
+                  title="Restore task"
+                >
+                  <RefreshCw size={14} />
+                </button>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (confirm(`Permanently delete "${task.title}"? This cannot be undone.`)) {
+                      permanentlyDeleteTask(task.id);
+                    }
+                  }}
+                  className="p-1.5 hover:bg-gray-100 dark:hover:bg-slate-700 rounded-md text-gray-400 hover:text-red-600 transition-colors"
+                  title="Delete permanently"
+                >
+                  <X size={14} />
+                </button>
+              </>
+            ) : task.archived ? (
+              // Archive view actions
+              <>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    unarchiveTask(task.id);
+                  }}
+                  className="p-1.5 hover:bg-gray-100 dark:hover:bg-slate-700 rounded-md text-gray-400 hover:text-green-600 transition-colors"
+                  title="Unarchive task"
+                >
+                  <RefreshCw size={14} />
+                </button>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (confirm(`Permanently delete "${task.title}"? This cannot be undone.`)) {
+                      permanentlyDeleteTask(task.id);
+                    }
+                  }}
+                  className="p-1.5 hover:bg-gray-100 dark:hover:bg-slate-700 rounded-md text-gray-400 hover:text-red-600 transition-colors"
+                  title="Delete permanently"
+                >
+                  <Trash2 size={14} />
+                </button>
+              </>
+            ) : (
+              // Normal view actions
+              <>
+                <button
+                  onClick={() => toggleStarTask(task.id)}
+                  className={`p-1.5 hover:bg-gray-100 dark:hover:bg-slate-700 rounded-md transition-colors ${
+                    task.starred ? 'text-yellow-500' : 'text-gray-400 hover:text-gray-600'
+                  }`}
+                  title="Star task"
+                >
+                  <Star size={14} className={task.starred ? 'fill-current' : ''} />
+                </button>
+                <div className="flex items-center">
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      startPomodoro(task.id);
+                    }}
+                    className={`p-1.5 hover:bg-gray-100 dark:hover:bg-slate-700 rounded-md transition-colors ${
+                      pomodoroTimer.taskId === task.id && pomodoroTimer.isActive
+                        ? 'text-red-500 bg-red-50 dark:bg-red-900/20' 
+                        : 'text-gray-400 hover:text-red-500'
+                    }`}
+                    title={`Start focus session (${task.estimatedTime}m)`}
+                  >
+                    <Timer size={14} />
+                  </button>
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      startEditingFocusTime(task.id, task.estimatedTime);
+                    }}
+                    className="p-1 hover:bg-gray-100 dark:hover:bg-slate-700 rounded-md text-gray-400 hover:text-blue-500 transition-colors -ml-1"
+                    title="Edit focus time"
+                  >
+                    <Edit3 size={10} />
+                  </button>
+                </div>
+                <button
+                  onClick={() => startEditingTask(task)}
+                  className="p-1.5 hover:bg-gray-100 dark:hover:bg-slate-700 rounded-md text-gray-400 hover:text-gray-600 transition-colors"
+                  title="Edit task"
+                >
+                  <Edit size={14} />
+                </button>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    deleteTask(task.id);
+                  }}
+                  className="p-1.5 hover:bg-gray-100 dark:hover:bg-slate-700 rounded-md text-gray-400 hover:text-red-600 transition-colors"
+                  title="Delete task"
+                >
+                  <Trash2 size={14} />
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  // Show loading state
+  if (loading) {
+    return (
+      <div className="h-screen bg-gray-50 dark:bg-slate-900 flex items-center justify-center">
+        <div className="text-center">
+          <div className="w-8 h-8 border-4 border-blue-500 border-t-transparent rounded-full animate-spin mx-auto mb-4"></div>
+          <p className="text-gray-600 dark:text-slate-400">Loading tasks...</p>
+        </div>
+      </div>
+    );
+  }
+
+  // Show error state
+  if (error) {
+    return (
+      <div className="h-screen bg-gray-50 dark:bg-slate-900 flex items-center justify-center">
+        <div className="text-center">
+          <div className="w-12 h-12 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-4">
+            <AlertCircle className="w-6 h-6 text-red-600" />
+          </div>
+          <p className="text-red-600 mb-4">Error loading tasks: {error}</p>
+          <button
+            onClick={refreshData}
+            className="px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white rounded-md transition-colors"
+          >
+            Try Again
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="h-screen bg-gray-50 dark:bg-slate-900 flex">
+    <DndContext
+      sensors={sensors}
+      collisionDetection={customCollisionDetection}
+      onDragStart={handleDragStart}
+      onDragOver={handleDragOver}
+      onDragEnd={handleDragEnd}
+    >
+    <div className="h-screen bg-gray-50 dark:bg-slate-900 flex" style={{ position: 'relative' }}>
       {/* Sidebar */}
-      <div className="w-72 bg-white dark:bg-slate-800 border-r border-gray-200 dark:border-slate-700 flex flex-col shadow-sm">
+      <div 
+        className="w-72 bg-white dark:bg-slate-800 border-r border-gray-200 dark:border-slate-700 flex flex-col shadow-sm" 
+        style={{ pointerEvents: 'auto', position: 'relative', zIndex: 10 }}
+      >
         {/* Sidebar Header */}
         <div className="p-4 border-b border-gray-100 dark:border-slate-700">
           <div className="flex items-center space-x-3">
@@ -775,6 +1618,12 @@ export default function TodosWorkingFollowUp() {
         <div className="p-4">
           {showQuickAdd ? (
             <div className="space-y-3">
+              {selectedProject !== 'all' && (
+                <div className="flex items-center space-x-2 text-sm text-gray-600 dark:text-slate-400 bg-gray-50 dark:bg-slate-700 px-3 py-2 rounded-md">
+                  <div className="w-3 h-3 rounded-full" style={{ backgroundColor: projects.find(p => p.id === selectedProject)?.color }}></div>
+                  <span>Adding to: {projects.find(p => p.id === selectedProject)?.name}</span>
+                </div>
+              )}
               <input
                 type="text"
                 value={quickAddText}
@@ -783,7 +1632,7 @@ export default function TodosWorkingFollowUp() {
                   if (e.key === 'Enter') quickAddTask();
                   if (e.key === 'Escape') { setShowQuickAdd(false); setQuickAddText(''); }
                 }}
-                placeholder="What needs to be done?"
+                placeholder={selectedProject !== 'all' ? `Add task to ${projects.find(p => p.id === selectedProject)?.name}...` : "What needs to be done?"}
                 className="w-full px-3 py-2 border border-gray-300 dark:border-slate-600 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 dark:bg-slate-700 dark:text-white"
                 autoFocus
               />
@@ -808,7 +1657,7 @@ export default function TodosWorkingFollowUp() {
               className="w-full flex items-center space-x-2 px-3 py-2.5 text-white bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-600 rounded-md transition-colors text-sm font-medium"
             >
               <Plus size={16} />
-              <span>Add task</span>
+              <span>{selectedProject !== 'all' ? `Add to ${projects.find(p => p.id === selectedProject)?.name}` : 'Add task'}</span>
             </button>
           )}
         </div>
@@ -826,16 +1675,19 @@ export default function TodosWorkingFollowUp() {
                 { id: 'waiting', label: 'Waiting For', icon: Clock, count: getWaitingTasks().length },
                 { id: 'scheduled', label: 'Scheduled', icon: CalendarDays, count: getScheduledTasks().length },
                 { id: 'starred', label: 'Starred', icon: Star, count: getStarredTasks().length },
-                { id: 'completed', label: 'Completed', icon: CheckCircle, count: getCompletedTasks().length }
+                { id: 'completed', label: 'Completed', icon: CheckCircle, count: getCompletedTasks().length },
+                { id: 'archived', label: 'Archived', icon: Archive, count: getArchivedTasks().length },
+                { id: 'trash', label: 'Trash', icon: Trash2, count: getDeletedTasks().length }
               ].map(({ id, label, icon: Icon, count }) => (
-                <button
+                <DroppableSidebarItem
                   key={id}
-                  onClick={() => setCurrentView(id as any)}
-                  className={`w-full flex items-center space-x-3 px-3 py-2 rounded-md text-sm transition-colors ${
+                  id={`sidebar-${id}`}
+                  className={`w-full flex items-center space-x-3 px-3 py-2 rounded-md text-sm transition-colors cursor-pointer ${
                     currentView === id 
                       ? 'bg-blue-600 text-white dark:bg-blue-500 dark:text-white' 
                       : 'text-black dark:text-white hover:bg-gray-200 dark:hover:bg-slate-700'
                   }`}
+                  onClick={() => setCurrentView(id as any)}
                 >
                   <Icon className="w-4 h-4" />
                   <span>{label}</span>
@@ -848,7 +1700,7 @@ export default function TodosWorkingFollowUp() {
                       {count}
                     </span>
                   )}
-                </button>
+                </DroppableSidebarItem>
               ))}
             </nav>
           </div>
@@ -867,13 +1719,14 @@ export default function TodosWorkingFollowUp() {
             <div className="space-y-1">
               {projects.map((project) => (
                 <div key={project.id} className="group relative">
-                  <button
-                    onClick={() => setSelectedProject(selectedProject === project.id ? 'all' : project.id)}
-                    className={`w-full flex items-center space-x-3 px-3 py-2 rounded-md text-sm transition-colors ${
+                  <DroppableSidebarItem
+                    id={`sidebar-project-${project.id}`}
+                    className={`w-full flex items-center space-x-3 px-3 py-2 rounded-md text-sm transition-colors cursor-pointer ${
                       selectedProject === project.id 
                         ? 'bg-blue-600 text-white dark:bg-blue-500 dark:text-white' 
                         : 'text-black dark:text-white hover:bg-gray-200 dark:hover:bg-slate-700'
                     }`}
+                    onClick={() => setSelectedProject(selectedProject === project.id ? 'all' : project.id)}
                   >
                     <div className="w-3 h-3 rounded-full" style={{ backgroundColor: project.color }}></div>
                     <span className="truncate">{project.name}</span>
@@ -884,7 +1737,7 @@ export default function TodosWorkingFollowUp() {
                     }`}>
                       {tasks.filter(t => t.projectId === project.id && t.status !== 'done' && !t.archived).length}
                     </span>
-                  </button>
+                  </DroppableSidebarItem>
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
@@ -916,6 +1769,8 @@ export default function TodosWorkingFollowUp() {
                 {currentView === 'calendar' && <><Calendar className="w-6 h-6 text-indigo-500" /><span>Calendar</span></>}
                 {currentView === 'starred' && <><Star className="w-6 h-6 text-yellow-500" /><span>Starred</span></>}
                 {currentView === 'completed' && <><CheckCircle className="w-6 h-6 text-green-500" /><span>Completed</span></>}
+                {currentView === 'archived' && <><Archive className="w-6 h-6 text-gray-500" /><span>Archived</span></>}
+                {currentView === 'trash' && <><Trash2 className="w-6 h-6 text-red-500" /><span>Trash</span></>}
                 {selectedProject !== 'all' && projects.find(p => p.id === selectedProject) && (
                   <>
                     <div className="w-6 h-6 rounded-full" style={{ backgroundColor: projects.find(p => p.id === selectedProject)?.color }}></div>
@@ -932,6 +1787,8 @@ export default function TodosWorkingFollowUp() {
                 {currentView === 'calendar' && format(calendarDate, 'MMMM yyyy')}
                 {currentView === 'starred' && 'Your starred tasks'}
                 {currentView === 'completed' && 'Completed tasks'}
+                {currentView === 'archived' && 'Archived tasks - can be unarchived or permanently deleted'}
+                {currentView === 'trash' && 'Deleted tasks - can be restored or permanently deleted'}
                 {selectedProject !== 'all' && projects.find(p => p.id === selectedProject)?.description}
               </p>
             </div>
@@ -1020,6 +1877,27 @@ export default function TodosWorkingFollowUp() {
                 <CheckSquare size={18} />
               </button>
 
+              {/* Bulk selection controls */}
+              {bulkMode && (
+                <div className="flex items-center space-x-2 px-3 py-2 bg-gray-50 dark:bg-slate-800 rounded-lg border border-gray-200 dark:border-slate-700">
+                  <span className="text-sm text-gray-600 dark:text-gray-300">Bulk:</span>
+                  <button
+                    onClick={selectAllTasks}
+                    className="px-2 py-1 text-xs font-medium text-blue-600 hover:text-blue-800 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded transition-colors"
+                    title="Select all visible tasks"
+                  >
+                    Select All
+                  </button>
+                  <button
+                    onClick={clearSelection}
+                    className="px-2 py-1 text-xs font-medium text-gray-600 hover:text-gray-800 hover:bg-gray-100 dark:hover:bg-slate-700 rounded transition-colors"
+                    title="Deselect all tasks"
+                  >
+                    Deselect All
+                  </button>
+                </div>
+              )}
+
               {/* Pomodoro Timer */}
               {pomodoroTimer.taskId && (
                 <div className="flex items-center space-x-3 px-4 py-2 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg">
@@ -1055,7 +1933,7 @@ export default function TodosWorkingFollowUp() {
               <button
                 onClick={() => setShowQuickAdd(true)}
                 className="p-2 bg-blue-500 hover:bg-blue-600 text-white rounded-md transition-colors"
-                title="Quick add task"
+                title={selectedProject !== 'all' ? `Add task to ${projects.find(p => p.id === selectedProject)?.name}` : "Quick add task"}
               >
                 <Plus size={18} />
               </button>
@@ -1125,10 +2003,10 @@ export default function TodosWorkingFollowUp() {
         </div>
 
         {/* Task List */}
-        <div className="flex-1 overflow-y-auto bg-white dark:bg-slate-900">
-          <div className="max-w-6xl mx-auto">
+        <div className="flex-1 overflow-hidden bg-white dark:bg-slate-900">
+          <div className="h-full max-w-6xl mx-auto">
             {currentView === 'calendar' ? (
-              /* Google Calendar Implementation */
+              // Google Calendar Implementation
               <div className="h-full flex flex-col">
                 {/* Calendar Header - Google Calendar Style */}
                 <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-900">
@@ -1228,98 +2106,164 @@ export default function TodosWorkingFollowUp() {
                 </div>
 
                 {/* Calendar Content */}
-                <div className="flex-1 bg-white dark:bg-slate-900">
+                <div className="flex-1 bg-white dark:bg-slate-900 flex">
+                  {/* Task List Sidebar */}
+                  <div className="w-64 border-r border-gray-200 dark:border-slate-700 bg-gray-50 dark:bg-slate-800 flex flex-col">
+                    <div className="p-4 border-b border-gray-200 dark:border-slate-700">
+                      <h3 className="text-sm font-medium text-gray-900 dark:text-white mb-2">Available Tasks</h3>
+                      <p className="text-xs text-gray-500 dark:text-gray-400">Drag tasks to calendar dates to schedule them</p>
+                    </div>
+                    
+                    <div className="flex-1 overflow-y-auto p-4 space-y-2">
+                      {getInboxTasks().filter(task => !task.dueDate || task.status === 'todo').map((task) => (
+                        <DraggableTaskItem
+                          key={task.id}
+                          task={task}
+                          id={`task-${task.id}`}
+                          onEdit={() => startEditingTask(task)}
+                          onToggle={() => toggleTaskStatus(task.id)}
+                        />
+                      ))}
+                      
+                      {getInboxTasks().filter(task => !task.dueDate || task.status === 'todo').length === 0 && (
+                        <div className="text-center text-gray-500 dark:text-gray-400 text-sm py-8">
+                          No unscheduled tasks
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Calendar Grid */}
+                  <div className="flex-1">
                   {calendarView === 'month' && (
                     <div className="h-full flex flex-col">
-                      {/* Month View Header */}
-                      <div className="grid grid-cols-7 border-b border-gray-200 dark:border-slate-700">
+                      {/* Day headers */}
+                      <div className="flex border-b border-gray-200">
                         {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((day) => (
-                          <div key={day} className="p-3 text-center">
-                            <div className="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide">
+                          <div key={day} className="py-3 px-4 text-center border-r border-gray-200 last:border-r-0 bg-gray-50" style={{ 
+                            width: 'calc(100% / 7)', 
+                            minWidth: 'calc(100% / 7)', 
+                            maxWidth: 'calc(100% / 7)',
+                            flexShrink: 0,
+                            flexGrow: 0
+                          }}>
+                            <div className="text-xs font-medium text-gray-600 uppercase tracking-wide">
                               {day}
                             </div>
                           </div>
                         ))}
                       </div>
                       
-                      {/* Month Grid */}
-                      <div className="flex-1 grid grid-cols-7">
-                        {eachDayOfInterval({
-                          start: startOfWeek(startOfMonth(calendarDate)),
-                          end: endOfWeek(endOfMonth(calendarDate))
-                        }).map((day, dayIndex) => {
-                          const dayTasks = tasks.filter(task => 
-                            task.dueDate && isSameDay(task.dueDate, day)
-                          );
-                          const isCurrentMonth = isSameMonth(day, calendarDate);
-                          const isToday = isSameDay(day, new Date());
-                          const isSelected = isSameDay(day, calendarDate);
+                      {/* Calendar rows */}
+                      <div className="flex-1 flex flex-col">
+                        {(() => {
+                          const allDays = eachDayOfInterval({
+                            start: startOfWeek(startOfMonth(calendarDate), { weekStartsOn: 0 }),
+                            end: endOfWeek(endOfMonth(calendarDate), { weekStartsOn: 0 })
+                          });
                           
-                          return (
-                            <div 
-                              key={day.toISOString()} 
-                              className={`min-h-32 border-r border-b border-gray-200 dark:border-slate-700 p-2 cursor-pointer hover:bg-gray-50 dark:hover:bg-slate-800 transition-colors ${
-                                !isCurrentMonth ? 'bg-gray-50 dark:bg-slate-800' : 'bg-white dark:bg-slate-900'
-                              }`}
-                              onClick={() => setCalendarDate(day)}
-                            >
-                              <div className={`text-sm font-medium mb-1 ${
-                                !isCurrentMonth ? 'text-gray-400 dark:text-slate-500' : 
-                                isToday ? 'text-blue-600 dark:text-blue-400' : 
-                                'text-gray-900 dark:text-white'
-                              }`}>
-                                <div className={`w-6 h-6 flex items-center justify-center rounded-full ${
-                                  isToday ? 'bg-blue-600 text-white' : ''
-                                }`}>
-                                  {format(day, 'd')}
-                                </div>
-                              </div>
-                              
-                              <div className="space-y-1">
-                                {dayTasks.slice(0, 3).map((task) => (
-                                  <div 
-                                    key={task.id} 
-                                    className={`text-xs p-1 rounded truncate cursor-pointer hover:shadow-sm transition-shadow ${
-                                      task.priority === 'urgent' ? 'bg-red-100 text-red-800 border-l-2 border-red-500' :
-                                      task.priority === 'high' ? 'bg-orange-100 text-orange-800 border-l-2 border-orange-500' :
-                                      task.priority === 'medium' ? 'bg-blue-100 text-blue-800 border-l-2 border-blue-500' :
-                                      'bg-gray-100 text-gray-800 border-l-2 border-gray-400'
-                                    } ${task.status === 'done' ? 'opacity-60 line-through' : ''}`}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      startEditingTask(task);
-                                    }}
+                          // Split into weeks (6 rows of 7 days each)
+                          const weeks = [];
+                          for (let i = 0; i < 6; i++) {
+                            weeks.push(allDays.slice(i * 7, (i + 1) * 7));
+                          }
+                          
+                          return weeks.map((week, weekIndex) => (
+                            <div key={weekIndex} className="relative flex h-32"> {/* Fixed height for uniform rows */}
+                              {week.map((day, dayIndex) => {
+                                const dayTasks = tasks.filter(task => 
+                                  task.dueDate && isSameDay(task.dueDate, day)
+                                );
+                                const isCurrentMonth = isSameMonth(day, calendarDate);
+                                const isToday = isSameDay(day, new Date());
+                                
+                                return (
+                                  <DroppableCalendarDate
+                                    key={dayIndex}
+                                    id={`calendar-date-${day.toISOString().split('T')[0]}`}
+                                    className={`border-r border-b border-gray-200 last:border-r-0 cursor-pointer hover:bg-blue-50 transition-colors flex flex-col ${
+                                      !isCurrentMonth ? 'bg-gray-50' : 'bg-white'
+                                    }`}
+                                    onClick={() => setCalendarDate(day)}
+                                    style={{ 
+                                      height: '128px', 
+                                      width: 'calc(100% / 7)', 
+                                      minWidth: 'calc(100% / 7)', 
+                                      maxWidth: 'calc(100% / 7)',
+                                      flexShrink: 0,
+                                      flexGrow: 0
+                                    }} // Exact 1/7th width for precise alignment
                                   >
-                                    {task.title}
-                                  </div>
-                                ))}
-                                {dayTasks.length > 3 && (
-                                  <div className="text-xs text-gray-500 dark:text-slate-400 pl-1">
-                                    +{dayTasks.length - 3} more
-                                  </div>
-                                )}
-                              </div>
+                                    <div className="p-2 h-full flex flex-col">
+                                      {/* Day number */}
+                                      <div className="flex-shrink-0 mb-2">
+                                        <div className={`w-6 h-6 flex items-center justify-center text-sm font-medium rounded-full ${
+                                          !isCurrentMonth ? 'text-gray-400' : 
+                                          isToday ? 'bg-blue-600 text-white' : 
+                                          'text-gray-900 hover:bg-gray-100'
+                                        }`}>
+                                          {format(day, 'd')}
+                                        </div>
+                                      </div>
+                                    
+                                    {/* Events area */}
+                                    <div className="flex-1 overflow-hidden" style={{ height: 'calc(128px - 48px)' }}>
+                                      <div className="space-y-1 h-full overflow-hidden">
+                                        {dayTasks.slice(0, 3).map((task) => (
+                                          <div 
+                                            key={task.id}
+                                            className="text-xs px-2 py-1 text-white rounded font-medium cursor-pointer hover:opacity-90 transition-opacity flex items-center overflow-hidden"
+                                            style={{ 
+                                              backgroundColor: task.priority === 'urgent' ? '#ef4444' :
+                                                             task.priority === 'high' ? '#f97316' :
+                                                             task.priority === 'medium' ? '#3b82f6' : '#6b7280',
+                                              height: '20px', // Fixed height for uniform events
+                                              minHeight: '20px',
+                                              maxHeight: '20px',
+                                              width: '100%'
+                                            }}
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              startEditingTask(task);
+                                            }}
+                                          >
+                                            <span className="truncate leading-none">
+                                              {task.title}
+                                            </span>
+                                          </div>
+                                        ))}
+                                        {dayTasks.length > 3 && (
+                                          <div className="text-xs text-gray-500 px-2 font-medium overflow-hidden" style={{ height: '20px', lineHeight: '20px', width: '100%' }}>
+                                            +{dayTasks.length - 3} more
+                                          </div>
+                                        )}
+                                      </div>
+                                    </div>
+                                    </div>
+                                  </DroppableCalendarDate>
+                                );
+                              })}
                             </div>
-                          );
-                        })}
+                          ));
+                        })()}
                       </div>
                     </div>
                   )}
 
-                  {calendarView === 'week' && (
-                    <div className="h-full flex flex-col">
-                      {/* Week Header */}
+            {calendarView === 'week' && (
+                    <div className="h-full flex flex-col bg-white dark:bg-slate-900">
+                      {/* Google Calendar Style Week Header */}
                       <div className="grid grid-cols-8 border-b border-gray-200 dark:border-slate-700 bg-gray-50 dark:bg-slate-800">
-                        <div className="p-3"></div>
+                        <div className="p-3 border-r border-gray-200 dark:border-slate-700"></div>
                         {eachDayOfInterval({
                           start: startOfWeek(calendarDate),
                           end: endOfWeek(calendarDate)
                         }).map((day) => (
-                          <div key={day.toISOString()} className="p-3 text-center border-r border-gray-200 dark:border-slate-700">
-                            <div className="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase">
+                          <div key={day.toISOString()} className="p-3 text-center border-r border-gray-200 dark:border-slate-700 last:border-r-0">
+                            <div className="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase mb-1">
                               {format(day, 'EEE')}
                             </div>
-                            <div className={`text-lg font-semibold mt-1 ${
+                            <div className={`text-lg font-medium ${
                               isSameDay(day, new Date()) ? 'text-blue-600 dark:text-blue-400' : 'text-gray-900 dark:text-white'
                             }`}>
                               {format(day, 'd')}
@@ -1346,33 +2290,81 @@ export default function TodosWorkingFollowUp() {
                           start: startOfWeek(calendarDate),
                           end: endOfWeek(calendarDate)
                         }).map((day) => {
-                          const dayTasks = tasks.filter(task => 
-                            task.dueDate && isSameDay(task.dueDate, day)
-                          );
-                          
                           return (
                             <div key={day.toISOString()} className="border-r border-gray-200 dark:border-slate-700">
                               {Array.from({ length: 24 }, (_, hour) => (
-                                <div key={hour} className="h-16 border-b border-gray-200 dark:border-slate-700 p-1 hover:bg-gray-50 dark:hover:bg-slate-800 transition-colors">
-                                  {hour === 9 && dayTasks.map((task, index) => (
+                                <DroppableCalendarHour 
+                                  key={hour}
+                                  id={`calendar-hour-${day.toISOString().split('T')[0]}-${hour}`}
+                                  className="h-16 border-b border-gray-200 dark:border-slate-700 p-1 hover:bg-gray-50 dark:hover:bg-slate-800 transition-colors group cursor-pointer overflow-hidden"
+                                  onDoubleClick={(e) => {
+                                    e.stopPropagation();
+                                    setQuickAddText('');
+                                    setShowQuickAdd(true);
+                                  }}
+                                >
+                                  {tasks.filter(task => 
+                                    task.dueDate && isSameDay(task.dueDate, day) &&
+                                    ((task.dueDate ? new Date(task.dueDate).getHours() : 9) === hour ||
+                                     (hour === 9 && task.dueDate && new Date(task.dueDate).getHours() === 0 && new Date(task.dueDate).getMinutes() === 0))
+                                  ).length === 0 && (
+                                    <div className="opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center h-full">
+                                      <button
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setQuickAddText(`Add task for ${format(day, 'MMM d')} at ${format(new Date().setHours(hour, 0), 'h a')}`);
+                                          setShowQuickAdd(true);
+                                        }}
+                                        className="w-6 h-6 bg-blue-500 hover:bg-blue-600 text-white rounded-full flex items-center justify-center"
+                                        title="Add task"
+                                      >
+                                        <Plus size={12} />
+                                      </button>
+                                    </div>
+                                  )}
+                                  {tasks.filter(task => 
+                                    task.dueDate && isSameDay(task.dueDate, day) &&
+                                    ((task.dueDate ? new Date(task.dueDate).getHours() : 9) === hour ||
+                                     (hour === 9 && task.dueDate && new Date(task.dueDate).getHours() === 0 && new Date(task.dueDate).getMinutes() === 0))
+                                  ).map((task, index) => (
                                     <div 
                                       key={task.id}
-                                      className={`text-xs p-1 rounded mb-1 cursor-pointer hover:shadow-sm transition-shadow ${
-                                        task.priority === 'urgent' ? 'bg-red-100 text-red-800' :
-                                        task.priority === 'high' ? 'bg-orange-100 text-orange-800' :
-                                        task.priority === 'medium' ? 'bg-blue-100 text-blue-800' :
-                                        'bg-gray-100 text-gray-800'
+                                      className={`group text-xs p-1 rounded-md transition-all duration-200 hover:shadow-md ${
+                                        task.priority === 'urgent' ? 'bg-gradient-to-r from-red-100 to-red-50 text-red-900 border-l-2 border-red-500' :
+                                        task.priority === 'high' ? 'bg-gradient-to-r from-orange-100 to-orange-50 text-orange-900 border-l-2 border-orange-500' :
+                                        task.priority === 'medium' ? 'bg-gradient-to-r from-blue-100 to-blue-50 text-blue-900 border-l-2 border-blue-500' :
+                                        'bg-gradient-to-r from-gray-100 to-gray-50 text-gray-900 border-l-2 border-gray-400'
                                       } ${task.status === 'done' ? 'opacity-60 line-through' : ''}`}
                                       style={{ 
-                                        top: `${index * 20}px`,
-                                        position: 'relative'
+                                        marginTop: index > 0 ? '2px' : '0px'
                                       }}
-                                      onClick={() => startEditingTask(task)}
                                     >
-                                      {task.title}
+                                      <div className="flex items-center space-x-1">
+                                        <button
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            toggleTaskStatus(task.id);
+                                          }}
+                                          className={`flex-shrink-0 w-3 h-3 rounded-sm border-2 transition-colors ${
+                                            task.status === 'done'
+                                              ? 'bg-green-500 border-green-500'
+                                              : 'border-gray-400 hover:border-green-500 hover:bg-green-50'
+                                          }`}
+                                        >
+                                          {task.status === 'done' && (
+                                            <CheckCircle2 size={8} className="text-white m-0.5" />
+                                          )}
+                                        </button>
+                                        <span 
+                                          className="flex-1 truncate cursor-pointer text-xs"
+                                          onClick={() => startEditingTask(task)}
+                                        >
+                                          {task.title}
+                                        </span>
+                                      </div>
                                     </div>
                                   ))}
-                                </div>
+                                </DroppableCalendarHour>
                               ))}
                             </div>
                           );
@@ -1404,577 +2396,120 @@ export default function TodosWorkingFollowUp() {
                         
                         {Array.from({ length: 24 }, (_, hour) => {
                           const hourTasks = tasks.filter(task => 
-                            task.dueDate && isSameDay(task.dueDate, calendarDate)
+                            task.dueDate && isSameDay(task.dueDate, calendarDate) &&
+                            (new Date(task.dueDate).getHours() === hour || 
+                             (hour === 9 && new Date(task.dueDate).getHours() === 0 && new Date(task.dueDate).getMinutes() === 0))
                           );
                           
                           return (
-                            <div key={hour} className="h-16 border-b border-gray-200 dark:border-slate-700 p-2 hover:bg-gray-50 dark:hover:bg-slate-800 transition-colors">
-                              {hour === 9 && hourTasks.map((task, index) => (
+                            <DroppableCalendarHour 
+                              key={hour}
+                              id={`calendar-hour-${calendarDate.toISOString().split('T')[0]}-${hour}`}
+                              className="h-16 border-b border-gray-200 dark:border-slate-700 p-2 hover:bg-gray-50 dark:hover:bg-slate-800 transition-colors group cursor-pointer overflow-hidden"
+                              onDoubleClick={(e) => {
+                                e.stopPropagation();
+                                setQuickAddText('');
+                                setShowQuickAdd(true);
+                              }}
+                            >
+                              {hourTasks.length === 0 && (
+                                <div className="opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center h-full">
+                                  <button
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setQuickAddText(`Add task for ${format(calendarDate, 'MMM d')} at ${format(new Date().setHours(hour, 0), 'h a')}`);
+                                      setShowQuickAdd(true);
+                                    }}
+                                    className="w-8 h-8 bg-blue-500 hover:bg-blue-600 text-white rounded-full flex items-center justify-center"
+                                    title="Add task"
+                                  >
+                                    <Plus size={14} />
+                                  </button>
+                                </div>
+                              )}
+                              {hourTasks.map((task, index) => (
                                 <div 
                                   key={task.id}
-                                  className={`text-sm p-2 rounded mb-2 cursor-pointer hover:shadow-md transition-shadow ${
-                                    task.priority === 'urgent' ? 'bg-red-100 text-red-800 border-l-4 border-red-500' :
-                                    task.priority === 'high' ? 'bg-orange-100 text-orange-800 border-l-4 border-orange-500' :
-                                    task.priority === 'medium' ? 'bg-blue-100 text-blue-800 border-l-4 border-blue-500' :
-                                    'bg-gray-100 text-gray-800 border-l-4 border-gray-400'
+                                  className={`group text-xs p-2 rounded-lg mb-1 transition-all duration-200 hover:shadow-lg ${
+                                    task.priority === 'urgent' ? 'bg-gradient-to-r from-red-100 to-red-50 text-red-900 border-l-4 border-red-500' :
+                                    task.priority === 'high' ? 'bg-gradient-to-r from-orange-100 to-orange-50 text-orange-900 border-l-4 border-orange-500' :
+                                    task.priority === 'medium' ? 'bg-gradient-to-r from-blue-100 to-blue-50 text-blue-900 border-l-4 border-blue-500' :
+                                    'bg-gradient-to-r from-gray-100 to-gray-50 text-gray-900 border-l-4 border-gray-400'
                                   } ${task.status === 'done' ? 'opacity-60 line-through' : ''}`}
-                                  onClick={() => startEditingTask(task)}
                                 >
-                                  <div className="font-medium">{task.title}</div>
-                                  {task.description && (
-                                    <div className="text-xs mt-1 opacity-75">{task.description}</div>
-                                  )}
+                                  <div className="flex items-center space-x-2">
+                                    <button
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        toggleTaskStatus(task.id);
+                                      }}
+                                      className={`flex-shrink-0 w-3 h-3 rounded-sm border-2 transition-colors ${
+                                        task.status === 'done'
+                                          ? 'bg-green-500 border-green-500'
+                                          : 'border-gray-400 hover:border-green-500 hover:bg-green-50'
+                                      }`}
+                                    >
+                                      {task.status === 'done' && (
+                                        <CheckCircle2 size={8} className="text-white m-0.5" />
+                                      )}
+                                    </button>
+                                    <div className="flex-1 cursor-pointer min-w-0" onClick={() => startEditingTask(task)}>
+                                      <div className="font-medium truncate text-xs">{task.title}</div>
+                                      <div className="flex items-center space-x-2 mt-1">
+                                        {task.estimatedTime && (
+                                          <span className="text-xs opacity-60 flex items-center">
+                                            <Clock size={8} className="mr-1" />
+                                            {task.estimatedTime}m
+                                          </span>
+                                        )}
+                                        {task.tags && task.tags.length > 0 && (
+                                          <span className="text-xs bg-white bg-opacity-60 px-1 py-0.5 rounded truncate">
+                                            #{task.tags[0]}
+                                          </span>
+                                        )}
+                                      </div>
+                                    </div>
+                                  </div>
                                 </div>
                               ))}
-                            </div>
+                            </DroppableCalendarHour>
                           );
                         })}
                       </div>
                     </div>
                   )}
+                  </div>
                 </div>
               </div>
             ) : (
               <div className="py-4">
-                {getTasksToShow().map((task) => {
-                const project = projects.find(p => p.id === task.projectId);
-                const dependencyStatus = getDependencyStatus(task);
-                const isSelected = selectedTasks.has(task.id);
-                
-                return (
-                  <div key={task.id} className="group px-6 py-4 hover:bg-gray-50 dark:hover:bg-slate-800 transition-colors border-b border-gray-100 dark:border-slate-700">
-                    <div className="flex items-start">
-                      {/* Bulk selection checkbox */}
-                      {bulkMode && (
-                        <input
-                          type="checkbox"
-                          checked={isSelected}
-                          onChange={() => toggleTaskSelection(task.id)}
-                          className="mt-2 mr-3 w-4 h-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500"
+                  <SortableContext
+                    items={getTasksToShow().map(task => task.id)}
+                    strategy={verticalListSortingStrategy}
+                  >
+                    {getTasksToShow().map((task) => {
+                      const project = projects.find(p => p.id === task.projectId);
+                      const dependencyStatus = getDependencyStatus(task);
+                      const isSelected = selectedTasks.has(task.id);
+
+                      return (
+                        <SortableTaskItem
+                          key={task.id}
+                          task={task}
+                          project={project}
+                          dependencyStatus={dependencyStatus}
+                          isSelected={isSelected}
                         />
-                      )}
+                      );
+                    })}
+                  </SortableContext>
 
-                      {/* Status Checkbox */}
-                      <button
-                        onClick={() => toggleTaskStatus(task.id)}
-                        disabled={dependencyStatus?.isBlocked}
-                        className={`mt-1 mr-4 w-5 h-5 rounded border-2 flex items-center justify-center transition-all ${
-                          dependencyStatus?.isBlocked ? 'opacity-50 cursor-not-allowed border-gray-300' :
-                          task.status === 'done'
-                            ? 'bg-blue-500 border-blue-500 text-white'
-                            : task.status === 'waiting' 
-                            ? 'border-orange-400 bg-orange-50'
-                            : task.status === 'scheduled'
-                            ? 'border-purple-400 bg-purple-50'
-                            : task.status === 'in_progress'
-                            ? 'border-blue-400 bg-blue-50'
-                            : (() => {
-                                switch (task.priority) {
-                                  case 'urgent': return 'border-red-400 hover:border-red-500 hover:bg-red-50';
-                                  case 'high': return 'border-orange-400 hover:border-orange-500 hover:bg-orange-50';
-                                  case 'medium': return 'border-blue-400 hover:border-blue-500 hover:bg-blue-50';
-                                  default: return 'border-gray-300 hover:border-gray-400 hover:bg-gray-50';
-                                }
-                              })()
-                        }`}
-                      >
-                        {task.status === 'done' && <CheckCircle size={12} />}
-                        {task.status === 'waiting' && <Clock size={12} className="text-orange-600" />}
-                        {task.status === 'scheduled' && <CalendarDays size={12} className="text-purple-600" />}
-                        {task.status === 'in_progress' && <Play size={12} className="text-blue-600" />}
-                        {dependencyStatus?.isBlocked && <AlertCircle size={12} className="text-gray-400" />}
-                      </button>
-
-                      {/* Task Content */}
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center space-x-2 mb-2">
-                          {editingTask === task.id ? (
-                            <input
-                              type="text"
-                              value={editTaskData.title || ''}
-                              onChange={(e) => setEditTaskData(prev => ({ ...prev, title: e.target.value }))}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') saveTaskEdit();
-                                if (e.key === 'Escape') cancelTaskEdit();
-                              }}
-                              className="flex-1 text-base font-normal border border-blue-300 rounded px-2 py-1 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                              autoFocus
-                            />
-                          ) : (
-                            <span className={`text-base cursor-pointer font-normal ${
-                              task.status === 'done' ? 'line-through text-gray-400' : 
-                              dependencyStatus?.isBlocked ? 'text-gray-500' :
-                              'text-gray-800 dark:text-white'
-                            }`}>
-                              {task.title}
-                            </span>
-                          )}
-                          
-                          {/* Starred indicator */}
-                          {task.starred && (
-                            <Star className="w-4 h-4 text-yellow-500 fill-current" />
-                          )}
-                          
-                          {/* Status badges */}
-                          {task.status !== 'todo' && task.status !== 'done' && (
-                            <span className={`px-2 py-1 rounded-full text-xs font-medium ${getStatusColor(task.status)}`}>
-                              {task.status === 'waiting' ? 'Waiting' : 
-                               task.status === 'scheduled' ? 'Scheduled' :
-                               task.status === 'in_progress' ? 'In Progress' : task.status}
-                            </span>
-                          )}
-                          
-                          {/* Priority indicator */}
-                          {task.priority !== 'low' && (
-                            <span className={`px-2 py-1 rounded-full text-xs font-medium ${getPriorityColor(task.priority)}`}>
-                              {task.priority}
-                            </span>
-                          )}
-                          
-                          {/* Follow-up indicator */}
-                          {task.followUpTasks && task.followUpTasks.length > 0 && (
-                            <span className="flex items-center space-x-1 px-2 py-1 bg-blue-100 text-blue-700 rounded-full text-xs font-medium">
-                              <Link size={10} />
-                              <span>{task.followUpTasks.length} follow-up{task.followUpTasks.length > 1 ? 's' : ''}</span>
-                            </span>
-                          )}
-                          
-                          {/* Dependency indicator */}
-                          {dependencyStatus && (
-                            <span className="flex items-center space-x-1 px-2 py-1 bg-gray-100 text-gray-700 rounded-full text-xs font-medium">
-                              <ArrowDown size={10} />
-                              <span>Depends on {dependencyStatus.completed}/{dependencyStatus.total}</span>
-                            </span>
-                          )}
-                          
-                          {/* Time tracking */}
-                          {(task.estimatedTime > 0 || task.actualTime > 0) && (
-                            <span className="flex items-center space-x-1 px-2 py-1 bg-gray-100 text-gray-700 rounded-full text-xs font-medium">
-                              <Timer size={10} />
-                              <span>{task.actualTime || 0}/{task.estimatedTime}m</span>
-                            </span>
-                          )}
-                        </div>
-                        
-                        {/* Task description */}
-                        {editingTask === task.id ? (
-                          <textarea
-                            value={editTaskData.description || ''}
-                            onChange={(e) => setEditTaskData(prev => ({ ...prev, description: e.target.value }))}
-                            placeholder="Add description..."
-                            className="w-full mt-2 text-sm border border-gray-300 rounded px-2 py-1 focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none"
-                            rows={2}
-                          />
-                        ) : task.description && (
-                          <p className="text-sm text-gray-600 dark:text-slate-400 mb-2">{task.description}</p>
-                        )}
-                        
-                        {/* Waiting for information */}
-                        {task.isWaitingFor && (
-                          <div className="mb-2 p-3 bg-orange-50 dark:bg-orange-900/20 border border-orange-200 dark:border-orange-800 rounded-md">
-                            <div className="flex items-center space-x-2 text-orange-700 dark:text-orange-300">
-                              <Clock size={14} />
-                              <span className="text-sm font-medium">Waiting for:</span>
-                            </div>
-                            <p className="text-sm text-orange-600 dark:text-orange-400 mt-1">{task.isWaitingFor}</p>
-                          </div>
-                        )}
-                        
-                        {/* Dependencies status */}
-                        {dependencyStatus?.isBlocked && (
-                          <div className="mb-2 p-3 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-600 rounded-md">
-                            <div className="flex items-center space-x-2 text-gray-700 dark:text-gray-300">
-                              <AlertCircle size={14} />
-                              <span className="text-sm font-medium">Blocked by:</span>
-                            </div>
-                            <div className="mt-1 space-y-1">
-                              {dependencyStatus.dependencies.filter(d => d.status !== 'done').map(dep => (
-                                <div key={dep.id} className="text-sm text-gray-600 dark:text-gray-400">
-                                  • {dep.title}
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-                        
-                        {/* Follow-up tasks preview */}
-                        {task.followUpTasks && task.followUpTasks.length > 0 && task.status !== 'done' && (
-                          <div className="mb-2 p-3 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-md">
-                            <div className="flex items-center space-x-2 text-blue-700 dark:text-blue-300">
-                              <Link size={14} />
-                              <span className="text-sm font-medium">Will create {task.followUpTasks.length} follow-up task{task.followUpTasks.length > 1 ? 's' : ''}:</span>
-                            </div>
-                            <div className="mt-2 space-y-1">
-                              {task.followUpTasks.slice(0, 2).map((followUp, idx) => (
-                                <div key={idx} className="text-sm text-blue-600 dark:text-blue-400">
-                                  • {followUp.title}
-                                </div>
-                              ))}
-                              {task.followUpTasks.length > 2 && (
-                                <div className="text-sm text-blue-500 dark:text-blue-400">...and {task.followUpTasks.length - 2} more</div>
-                              )}
-                            </div>
-                          </div>
-                        )}
-                        
-                        {/* Task metadata */}
-                        <div className="flex items-center space-x-4 text-xs text-gray-500 dark:text-slate-400">
-                          {task.dueDate && (
-                            <span className={`flex items-center space-x-1.5 px-2 py-1 rounded ${
-                              isPast(task.dueDate) && task.status !== 'done' ? 'text-red-600 bg-red-50' :
-                              isToday(task.dueDate) ? 'text-green-600 bg-green-50' : 'text-gray-600 bg-gray-50'
-                            }`}>
-                              <CalendarDays size={12} />
-                              <span className="font-medium">
-                                {isPast(task.dueDate) && task.status !== 'done' ? 'Overdue' :
-                                 isToday(task.dueDate) ? 'Today' : format(task.dueDate, 'MMM d')}
-                              </span>
-                            </span>
-                          )}
-                          
-                          {project && (
-                            <span className="flex items-center space-x-1.5 px-2 py-1 bg-gray-100 dark:bg-slate-700 rounded">
-                              <div className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: project.color }}></div>
-                              <span className="text-gray-700 dark:text-gray-300 font-medium">{project.name}</span>
-                            </span>
-                          )}
-                          
-                          {task.tags.map((tag, index) => (
-                            <span 
-                              key={index} 
-                              className="inline-flex items-center px-2 py-1 rounded bg-blue-50 dark:bg-slate-700 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-slate-600 transition-colors"
-                            >
-                              <span className="text-blue-500 mr-1 text-xs">#</span>
-                              <span className="font-medium">{tag}</span>
-                            </span>
-                          ))}
-                          
-                          {task.notes && (
-                            <span className="flex items-center space-x-1 text-gray-500">
-                              <MessageSquare size={12} />
-                              <span>Notes</span>
-                            </span>
-                          )}
-                          
-                          {task.attachments && task.attachments.length > 0 && (
-                            <span className="flex items-center space-x-1 text-gray-500">
-                              <Paperclip size={12} />
-                              <span>{task.attachments.length}</span>
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Actions */}
-                      <div className="flex items-center space-x-1 opacity-0 group-hover:opacity-100 transition-opacity ml-3">
-                        {editingTask === task.id ? (
-                          <>
-                            <button
-                              onClick={saveTaskEdit}
-                              className="p-1.5 hover:bg-green-100 rounded-md text-green-600 hover:text-green-800 transition-colors"
-                              title="Save"
-                            >
-                              <CheckCircle size={14} />
-                            </button>
-                            <button
-                              onClick={cancelTaskEdit}
-                              className="p-1.5 hover:bg-red-100 rounded-md text-red-600 hover:text-red-800 transition-colors"
-                              title="Cancel"
-                            >
-                              <X size={14} />
-                            </button>
-                          </>
-                        ) : (
-                          <>
-                            <button
-                              onClick={() => toggleStarTask(task.id)}
-                              className={`p-1.5 hover:bg-gray-100 dark:hover:bg-slate-700 rounded-md transition-colors ${
-                                task.starred ? 'text-yellow-500' : 'text-gray-400 hover:text-gray-600'
-                              }`}
-                              title="Star task"
-                            >
-                              <Star size={14} className={task.starred ? 'fill-current' : ''} />
-                            </button>
-                            <button
-                              onClick={() => startPomodoro(task.id)}
-                              className={`p-1.5 hover:bg-gray-100 dark:hover:bg-slate-700 rounded-md transition-colors ${
-                                pomodoroTimer.taskId === task.id ? 'text-red-600 bg-red-100' : 'text-gray-400 hover:text-gray-600'
-                              }`}
-                              title="Start Pomodoro"
-                            >
-                              <Timer size={14} />
-                            </button>
-                            <button
-                              onClick={() => startEditingTask(task)}
-                              className="p-1.5 hover:bg-gray-100 dark:hover:bg-slate-700 rounded-md text-gray-400 hover:text-gray-600 transition-colors"
-                              title="Edit task"
-                            >
-                              <Edit size={14} />
-                            </button>
-                            <button
-                              onClick={() => duplicateTask(task.id)}
-                              className="p-1.5 hover:bg-gray-100 dark:hover:bg-slate-700 rounded-md text-gray-400 hover:text-gray-600 transition-colors"
-                              title="Duplicate task"
-                            >
-                              <Copy size={14} />
-                            </button>
-                            <div className="relative group/menu">
-                              <button className="p-1.5 hover:bg-gray-100 dark:hover:bg-slate-700 rounded-md text-gray-400 hover:text-gray-600 transition-colors">
-                                <MoreHorizontal size={14} />
-                              </button>
-                              <div className="absolute right-0 top-8 w-56 bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-lg shadow-lg z-20 py-1 opacity-0 group-hover/menu:opacity-100 pointer-events-none group-hover/menu:pointer-events-auto transition-opacity">
-                                {/* Task Actions */}
-                                <button
-                                  onClick={() => duplicateTask(task.id)}
-                                  className="w-full px-4 py-2 text-left text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-slate-700 flex items-center space-x-2"
-                                >
-                                  <Copy size={14} />
-                                  <span>Duplicate Task</span>
-                                </button>
-                                <button
-                                  onClick={() => setShowTaskDetails(task.id)}
-                                  className="w-full px-4 py-2 text-left text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-slate-700 flex items-center space-x-2"
-                                >
-                                  <FileText size={14} />
-                                  <span>Task Details</span>
-                                </button>
-                                <button
-                                  onClick={() => startEditingTask(task)}
-                                  className="w-full px-4 py-2 text-left text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-slate-700 flex items-center space-x-2"
-                                >
-                                  <Edit size={14} />
-                                  <span>Edit Task</span>
-                                </button>
-                                
-                                <div className="border-t border-gray-200 dark:border-slate-600 my-1"></div>
-                                
-                                {/* Status Actions */}
-                                <button
-                                  onClick={() => setTasks(prev => prev.map(t => 
-                                    t.id === task.id ? { ...t, status: 'in_progress' } : t
-                                  ))}
-                                  className="w-full px-4 py-2 text-left text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-slate-700 flex items-center space-x-2"
-                                >
-                                  <Play size={14} />
-                                  <span>Mark In Progress</span>
-                                </button>
-                                <button
-                                  onClick={() => setTasks(prev => prev.map(t => 
-                                    t.id === task.id ? { ...t, status: 'waiting', isWaitingFor: prompt('What are you waiting for?') || 'External response' } : t
-                                  ))}
-                                  className="w-full px-4 py-2 text-left text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-slate-700 flex items-center space-x-2"
-                                >
-                                  <Clock size={14} />
-                                  <span>Mark as Waiting</span>
-                                </button>
-                                <button
-                                  onClick={() => setTasks(prev => prev.map(t => 
-                                    t.id === task.id ? { ...t, status: 'scheduled', triggerDate: new Date(Date.now() + 24 * 60 * 60 * 1000) } : t
-                                  ))}
-                                  className="w-full px-4 py-2 text-left text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-slate-700 flex items-center space-x-2"
-                                >
-                                  <CalendarDays size={14} />
-                                  <span>Schedule for Later</span>
-                                </button>
-                                
-                                <div className="border-t border-gray-200 dark:border-slate-600 my-1"></div>
-                                
-                                {/* Priority Actions */}
-                                <div className="px-4 py-1 text-xs font-medium text-gray-500 dark:text-slate-400 uppercase tracking-wider">
-                                  Set Priority
-                                </div>
-                                {['urgent', 'high', 'medium', 'low'].map(priority => (
-                                  <button
-                                    key={priority}
-                                    onClick={() => setTasks(prev => prev.map(t => 
-                                      t.id === task.id ? { ...t, priority: priority as any } : t
-                                    ))}
-                                    className={`w-full px-6 py-1.5 text-left text-sm hover:bg-gray-100 dark:hover:bg-slate-700 flex items-center space-x-2 ${
-                                      task.priority === priority ? 'bg-blue-50 text-blue-700' : 'text-gray-700 dark:text-gray-300'
-                                    }`}
-                                  >
-                                    <Flag size={12} className={
-                                      priority === 'urgent' ? 'text-red-500' :
-                                      priority === 'high' ? 'text-orange-500' :
-                                      priority === 'medium' ? 'text-blue-500' : 'text-gray-500'
-                                    } />
-                                    <span className="capitalize">{priority}</span>
-                                    {task.priority === priority && <CheckCircle size={12} className="ml-auto text-blue-500" />}
-                                  </button>
-                                ))}
-                                
-                                <div className="border-t border-gray-200 dark:border-slate-600 my-1"></div>
-                                
-                                {/* Project Assignment */}
-                                <div className="px-4 py-1 text-xs font-medium text-gray-500 dark:text-slate-400 uppercase tracking-wider">
-                                  Move to Project
-                                </div>
-                                <button
-                                  onClick={() => setTasks(prev => prev.map(t => 
-                                    t.id === task.id ? { ...t, projectId: undefined } : t
-                                  ))}
-                                  className={`w-full px-6 py-1.5 text-left text-sm hover:bg-gray-100 dark:hover:bg-slate-700 flex items-center space-x-2 ${
-                                    !task.projectId ? 'bg-blue-50 text-blue-700' : 'text-gray-700 dark:text-gray-300'
-                                  }`}
-                                >
-                                  <div className="w-3 h-3 rounded-full bg-gray-400"></div>
-                                  <span>No Project</span>
-                                  {!task.projectId && <CheckCircle size={12} className="ml-auto text-blue-500" />}
-                                </button>
-                                {projects.map(project => (
-                                  <button
-                                    key={project.id}
-                                    onClick={() => setTasks(prev => prev.map(t => 
-                                      t.id === task.id ? { ...t, projectId: project.id } : t
-                                    ))}
-                                    className={`w-full px-6 py-1.5 text-left text-sm hover:bg-gray-100 dark:hover:bg-slate-700 flex items-center space-x-2 ${
-                                      task.projectId === project.id ? 'bg-blue-50 text-blue-700' : 'text-gray-700 dark:text-gray-300'
-                                    }`}
-                                  >
-                                    <div className="w-3 h-3 rounded-full" style={{ backgroundColor: project.color }}></div>
-                                    <span>{project.name}</span>
-                                    {task.projectId === project.id && <CheckCircle size={12} className="ml-auto text-blue-500" />}
-                                  </button>
-                                ))}
-                                
-                                <div className="border-t border-gray-200 dark:border-slate-600 my-1"></div>
-                                
-                                {/* Additional Actions */}
-                                <button
-                                  onClick={() => startPomodoro(task.id)}
-                                  className="w-full px-4 py-2 text-left text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-slate-700 flex items-center space-x-2"
-                                >
-                                  <Timer size={14} />
-                                  <span>Start Pomodoro</span>
-                                </button>
-                                <button
-                                  onClick={() => {
-                                    const newTag = prompt('Add tag:');
-                                    if (newTag) {
-                                      setTasks(prev => prev.map(t => 
-                                        t.id === task.id ? { ...t, tags: [...(t.tags || []), newTag] } : t
-                                      ));
-                                    }
-                                  }}
-                                  className="w-full px-4 py-2 text-left text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-slate-700 flex items-center space-x-2"
-                                >
-                                  <Tag size={14} />
-                                  <span>Add Tag</span>
-                                </button>
-                                <button
-                                  onClick={() => {
-                                    const dueDate = prompt('Set due date (YYYY-MM-DD):');
-                                    if (dueDate) {
-                                      setTasks(prev => prev.map(t => 
-                                        t.id === task.id ? { ...t, dueDate: new Date(dueDate) } : t
-                                      ));
-                                    }
-                                  }}
-                                  className="w-full px-4 py-2 text-left text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-slate-700 flex items-center space-x-2"
-                                >
-                                  <Calendar size={14} />
-                                  <span>Set Due Date</span>
-                                </button>
-                                
-                                <div className="border-t border-gray-200 dark:border-slate-600 my-1"></div>
-                                
-                                {/* Secondary Actions */}
-                                <button
-                                  onClick={() => archiveTask(task.id)}
-                                  className="w-full px-4 py-2 text-left text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-slate-700 flex items-center space-x-2"
-                                >
-                                  <Archive size={14} />
-                                  <span>Archive Task</span>
-                                </button>
-                                <button
-                                  onClick={() => {
-                                    navigator.clipboard.writeText(`${task.title}${task.description ? '\n' + task.description : ''}`);
-                                    alert('Task copied to clipboard!');
-                                  }}
-                                  className="w-full px-4 py-2 text-left text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-slate-700 flex items-center space-x-2"
-                                >
-                                  <Share2 size={14} />
-                                  <span>Copy Task</span>
-                                </button>
-                                
-                                <div className="border-t border-gray-200 dark:border-slate-600 my-1"></div>
-                                
-                                {/* Destructive Action */}
-                                <button
-                                  onClick={() => {
-                                    if (confirm('Delete this task permanently?')) deleteTask(task.id);
-                                  }}
-                                  className="w-full px-4 py-2 text-left text-sm text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20 flex items-center space-x-2"
-                                >
-                                  <Trash2 size={14} />
-                                  <span>Delete Task</span>
-                                </button>
-                              </div>
-                            </div>
-                          </>
-                        )}
-                      </div>
-                    </div>
+                {/* Empty state */}
+                {getTasksToShow().length === 0 && (
+                  <div className="text-center py-16 px-6">
+                    <p>No tasks to show</p>
                   </div>
-                );
-              })}
-
-              {/* Empty state */}
-              {getTasksToShow().length === 0 && (
-                <div className="text-center py-16 px-6">
-                  <div className="text-gray-400 dark:text-slate-500 mb-6">
-                    {currentView === 'today' && (
-                      <div className="space-y-3">
-                        <Sun className="w-12 h-12 mx-auto text-orange-300" />
-                        <p className="text-lg font-medium">What do you need to get done today?</p>
-                        <p className="text-sm">Add a task to get started</p>
-                      </div>
-                    )}
-                    {currentView === 'inbox' && (
-                      <div className="space-y-3">
-                        <Inbox className="w-12 h-12 mx-auto text-blue-300" />
-                        <p className="text-lg font-medium">All clear!</p>
-                        <p className="text-sm">All your tasks are organized</p>
-                      </div>
-                    )}
-                    {currentView === 'upcoming' && (
-                      <div className="space-y-3">
-                        <ArrowRight className="w-12 h-12 mx-auto text-green-300" />
-                        <p className="text-lg font-medium">No upcoming tasks</p>
-                        <p className="text-sm">Enjoy your free time!</p>
-                      </div>
-                    )}
-                    {currentView === 'waiting' && (
-                      <div className="space-y-3">
-                        <Clock className="w-12 h-12 mx-auto text-orange-300" />
-                        <p className="text-lg font-medium">Nothing waiting</p>
-                        <p className="text-sm">No tasks waiting for external events</p>
-                      </div>
-                    )}
-                    {currentView === 'scheduled' && (
-                      <div className="space-y-3">
-                        <CalendarDays className="w-12 h-12 mx-auto text-purple-300" />
-                        <p className="text-lg font-medium">No scheduled tasks</p>
-                        <p className="text-sm">No follow-up tasks scheduled for activation</p>
-                      </div>
-                    )}
-                    {currentView === 'starred' && (
-                      <div className="space-y-3">
-                        <Star className="w-12 h-12 mx-auto text-yellow-300" />
-                        <p className="text-lg font-medium">No starred tasks</p>
-                        <p className="text-sm">Star important tasks to find them quickly</p>
-                      </div>
-                    )}
-                    {currentView === 'completed' && (
-                      <div className="space-y-3">
-                        <CheckCircle className="w-12 h-12 mx-auto text-green-300" />
-                        <p className="text-lg font-medium">No completed tasks</p>
-                        <p className="text-sm">Complete some tasks to see them here</p>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
+                )}
               </div>
             )}
           </div>
@@ -2067,7 +2602,7 @@ export default function TodosWorkingFollowUp() {
               const project = projects.find(p => p.id === task.projectId);
               
               return (
-                <>
+                <div>
                   <div className="flex items-center justify-between mb-4">
                     <h3 className="text-lg font-semibold text-gray-900 dark:text-white">Task Details</h3>
                     <button
@@ -2091,82 +2626,40 @@ export default function TodosWorkingFollowUp() {
                       </div>
                     )}
                     
-                    <div className="grid grid-cols-2 gap-4">
-                      <div>
-                        <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Status</label>
-                        <span className={`inline-block px-2 py-1 rounded-full text-xs font-medium ${getStatusColor(task.status)}`}>
-                          {task.status}
-                        </span>
-                      </div>
-                      
-                      <div>
-                        <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Priority</label>
-                        <span className={`inline-block px-2 py-1 rounded-full text-xs font-medium ${getPriorityColor(task.priority)}`}>
-                          {task.priority}
-                        </span>
-                      </div>
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Status</label>
+                      <span className={`inline-flex px-2 py-1 rounded-full text-xs font-medium ${getStatusColor(task.status)}`}>
+                        {task.status === 'waiting' ? 'Waiting' : 
+                         task.status === 'scheduled' ? 'Scheduled' :
+                         task.status === 'in_progress' ? 'In Progress' : 
+                         task.status === 'done' ? 'Completed' : 'To Do'}
+                      </span>
                     </div>
                     
-                    {task.dueDate && (
-                      <div>
-                        <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Due Date</label>
-                        <div className="text-gray-600 dark:text-gray-400">{format(task.dueDate, 'PPP')}</div>
-                      </div>
-                    )}
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Priority</label>
+                      <span className={`inline-flex px-2 py-1 rounded-full text-xs font-medium ${getPriorityColor(task.priority)}`}>
+                        {task.priority}
+                      </span>
+                    </div>
                     
                     {project && (
                       <div>
                         <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Project</label>
                         <div className="flex items-center space-x-2">
-                          <div className="w-3 h-3 rounded-full" style={{ backgroundColor: project.color }}></div>
-                          <span className="text-gray-600 dark:text-gray-400">{project.name}</span>
+                          <span style={{ color: project.color }}>{project.icon}</span>
+                          <span className="text-gray-900 dark:text-white">{project.name}</span>
                         </div>
-                      </div>
-                    )}
-                    
-                    {task.tags.length > 0 && (
-                      <div>
-                        <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Tags</label>
-                        <div className="flex flex-wrap gap-2">
-                          {task.tags.map((tag, index) => (
-                            <span key={index} className="inline-flex items-center px-2 py-1 rounded bg-blue-50 text-blue-700 text-xs">
-                              #{tag}
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                    
-                    <div className="grid grid-cols-2 gap-4">
-                      <div>
-                        <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Estimated Time</label>
-                        <div className="text-gray-600 dark:text-gray-400">{task.estimatedTime} minutes</div>
-                      </div>
-                      
-                      <div>
-                        <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Actual Time</label>
-                        <div className="text-gray-600 dark:text-gray-400">{task.actualTime} minutes</div>
-                      </div>
-                    </div>
-                    
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Created</label>
-                      <div className="text-gray-600 dark:text-gray-400">{format(task.createdAt, 'PPP p')}</div>
-                    </div>
-                    
-                    {task.completedAt && (
-                      <div>
-                        <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Completed</label>
-                        <div className="text-gray-600 dark:text-gray-400">{format(task.completedAt, 'PPP p')}</div>
                       </div>
                     )}
                   </div>
-                </>
+                </div>
               );
             })()}
           </div>
         </div>
       )}
     </div>
+    </DndContext>
   );
 }

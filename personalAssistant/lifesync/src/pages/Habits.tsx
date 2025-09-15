@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useAppStore } from '../stores/useAppStore';
+import { useRealAppStore } from '../stores/useRealAppStore';
 import { 
   Plus, 
   Target, 
@@ -35,6 +35,9 @@ interface HabitFormData {
     timesPerPeriod?: number;
   };
   targetCount: number;
+  goalMode: 'daily-target' | 'total-goal' | 'course-completion';
+  goalTarget?: number;
+  goalUnit?: string;
   categoryId: string;
   color: string;
   reminder?: {
@@ -58,15 +61,11 @@ export default function Habits() {
   const { 
     habitCategories, 
     habits, 
-    addHabitCategory,
-    updateHabitCategory,
-    deleteHabitCategory,
-    toggleCategoryCollapse,
     addHabit, 
     updateHabit, 
     deleteHabit, 
-    completeHabit 
-  } = useAppStore();
+    completeHabit
+  } = useRealAppStore();
 
   const [showHabitForm, setShowHabitForm] = useState(false);
   const [showCategoryForm, setShowCategoryForm] = useState(false);
@@ -87,6 +86,9 @@ export default function Habits() {
       timesPerPeriod: 1
     },
     targetCount: 1,
+    goalMode: 'daily-target',
+    goalTarget: undefined,
+    goalUnit: 'tablets',
     categoryId: '',
     color: HABIT_COLORS[0],
     reminder: {
@@ -136,7 +138,26 @@ export default function Habits() {
   const handleHabitSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (editingHabit) {
-      updateHabit(editingHabit, habitFormData);
+      // Convert form data to habit updates format
+      const habitUpdates = {
+        name: habitFormData.name,
+        description: habitFormData.description,
+        frequency: habitFormData.frequency,
+        customFrequency: habitFormData.customFrequency,
+        targetCount: habitFormData.targetCount,
+        goalMode: habitFormData.goalMode,
+        goalTarget: habitFormData.goalTarget,
+        goalUnit: habitFormData.goalUnit,
+        categoryId: habitFormData.categoryId,
+        color: habitFormData.color,
+        reminder: habitFormData.reminderEnabled ? {
+          enabled: habitFormData.reminderEnabled,
+          time: habitFormData.reminderTime,
+          days: [1, 2, 3, 4, 5, 6, 7], // Default to all days
+          title: `${habitFormData.name} reminder`
+        } : undefined
+      };
+      updateHabit(editingHabit, habitUpdates);
       setEditingHabit(null);
     } else {
       addHabit(habitFormData);
@@ -147,12 +168,14 @@ export default function Habits() {
 
   const handleCategorySubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (editingCategory) {
-      updateHabitCategory(editingCategory, categoryFormData);
-      setEditingCategory(null);
-    } else {
-      addHabitCategory(categoryFormData);
-    }
+    // TODO: Implement category functions in useRealAppStore
+    // if (editingCategory) {
+    //   updateHabitCategory(editingCategory, categoryFormData);
+    //   setEditingCategory(null);
+    // } else {
+    //   addHabitCategory(categoryFormData);
+    // }
+    console.log('Category operations not yet implemented in real store');
     setShowCategoryForm(false);
     resetCategoryForm();
   };
@@ -169,6 +192,9 @@ export default function Habits() {
         timesPerPeriod: 1
       },
       targetCount: 1,
+      goalMode: 'daily-target',
+      goalTarget: undefined,
+      goalUnit: 'tablets',
       categoryId: '',
       color: HABIT_COLORS[0],
       reminder: {
@@ -203,6 +229,9 @@ export default function Habits() {
         timesPerPeriod: 1
       },
       targetCount: habit.targetCount,
+      goalMode: habit.goalMode || 'daily-target',
+      goalTarget: habit.goalTarget,
+      goalUnit: habit.goalUnit || 'tablets',
       categoryId: habit.categoryId,
       color: habit.color,
       reminder: habit.reminder || {
@@ -380,7 +409,10 @@ export default function Habits() {
                   <div className="flex items-center justify-between pb-4 border-b border-gray-200">
                     <div className="flex items-center space-x-4">
                       <button
-                        onClick={() => toggleCategoryCollapse(category.id)}
+                        onClick={() => {
+                          // TODO: Implement toggleCategoryCollapse in useRealAppStore
+                          console.log('Toggle category collapse not yet implemented');
+                        }}
                         className="p-1 hover:bg-gray-100 rounded-md transition-colors"
                       >
                         {category.collapsed ? 
@@ -425,7 +457,10 @@ export default function Habits() {
                       </button>
 
                       <button
-                        onClick={() => deleteHabitCategory(category.id)}
+                        onClick={() => {
+                          // TODO: Implement deleteHabitCategory in useRealAppStore
+                          console.log('Delete category not yet implemented');
+                        }}
                         className="p-2 text-gray-400 hover:text-red-600 rounded-md hover:bg-gray-100"
                       >
                         <Trash2 size={16} />
@@ -485,12 +520,41 @@ export default function Habits() {
                                     
                                     <div className="flex items-center space-x-4 mt-2">
                                       <span className="text-xs text-gray-500 capitalize">
-                                        {habit.frequency} • Target: {habit.targetCount}x
+                                        {habit.frequency}
+                                        {habit.goalMode === 'daily-target' && ` • Target: ${habit.targetCount}x`}
                                       </span>
-                                      <span className="text-xs text-gray-600">
-                                        Today: {todayCompletions}/{habit.targetCount}
-                                      </span>
+                                      
+                                      {habit.goalMode === 'daily-target' && (
+                                        <span className="text-xs text-gray-600">
+                                          Today: {todayCompletions}/{habit.targetCount}
+                                        </span>
+                                      )}
+                                      
+                                      {(habit.goalMode === 'total-goal' || habit.goalMode === 'course-completion') && (
+                                        <span className="text-xs text-gray-600">
+                                          Progress: {habit.currentProgress || 0}/{habit.goalTarget || 0} {habit.goalUnit || 'items'}
+                                        </span>
+                                      )}
                                     </div>
+                                    
+                                    {(habit.goalMode === 'total-goal' || habit.goalMode === 'course-completion') && (
+                                      <div className="mt-2">
+                                        <div className="flex items-center justify-between mb-1">
+                                          <span className="text-xs text-gray-500">
+                                            {Math.round(((habit.currentProgress || 0) / (habit.goalTarget || 1)) * 100)}% complete
+                                          </span>
+                                        </div>
+                                        <div className="w-full bg-gray-200 rounded-full h-2">
+                                          <div 
+                                            className="h-2 rounded-full transition-all duration-300"
+                                            style={{ 
+                                              backgroundColor: habit.color,
+                                              width: `${Math.min(100, ((habit.currentProgress || 0) / (habit.goalTarget || 1)) * 100)}%`
+                                            }}
+                                          />
+                                        </div>
+                                      </div>
+                                    )}
                                   </div>
                                 </div>
 
@@ -504,24 +568,36 @@ export default function Habits() {
                                     
                                     const dayCompleted = dayCompletions >= habit.targetCount;
                                     const isToday = isSameDay(day, new Date());
+                                    const isFuture = day.getTime() > new Date().setHours(23, 59, 59, 999);
                                     
                                     return (
-                                      <div
+                                      <button
                                         key={index}
-                                        className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-medium border-2 ${
+                                        onClick={() => {
+                                          const today = new Date();
+                                          today.setHours(23, 59, 59, 999); // End of today
+                                          if (!dayCompleted && day.getTime() <= today.getTime()) {
+                                            // Only allow completing today and previous days, not future days or already completed days
+                                            completeHabitForDate(habit.id, day);
+                                          }
+                                        }}
+                                        className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-medium border-2 transition-all ${
                                           dayCompleted
                                             ? 'border-green-500 text-green-700'
+                                            : isFuture
+                                            ? 'border-gray-200 text-gray-300 cursor-not-allowed'
                                             : isToday
-                                            ? 'border-gray-400 text-gray-600'
-                                            : 'border-gray-200 text-gray-400'
+                                            ? 'border-blue-400 text-blue-600 hover:border-blue-500 hover:bg-blue-50 cursor-pointer'
+                                            : 'border-gray-200 text-gray-400 hover:border-gray-300 hover:bg-gray-50 cursor-pointer'
                                         }`}
                                         style={{
                                           backgroundColor: dayCompleted ? habit.color : 'transparent'
                                         }}
-                                        title={`${format(day, 'MMM dd')} - ${dayCompletions} completions`}
+                                        title={`${format(day, 'MMM dd')} - ${dayCompletions} completions${!dayCompleted && !isFuture ? ' (click to mark complete)' : ''}`}
+                                        disabled={dayCompleted || isFuture}
                                       >
                                         {dayCompleted && <Check size={12} className="text-white" />}
-                                      </div>
+                                      </button>
                                     );
                                   })}
                                 </div>
@@ -865,47 +941,127 @@ export default function Habits() {
                 )}
 
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Target Count per Day
+                  <label className="block text-sm font-medium text-gray-700 mb-2">
+                    Goal Type
                   </label>
-                  <div className="flex items-center space-x-3">
-                    <input
-                      type="number"
-                      value={habitFormData.targetCount}
-                      onChange={(e) => setHabitFormData({ ...habitFormData, targetCount: parseInt(e.target.value) || 1 })}
-                      className="input-field flex-1"
-                      min="1"
-                      max="20"
-                    />
-                    <div className="flex items-center border border-gray-200 rounded-lg">
-                      <button
-                        type="button"
-                        onClick={() => setHabitFormData({ 
-                          ...habitFormData, 
-                          targetCount: Math.max(1, habitFormData.targetCount - 1) 
-                        })}
-                        className="p-2 hover:bg-gray-100 text-gray-600"
-                      >
-                        -
-                      </button>
-                      <span className="px-3 py-2 text-sm font-medium min-w-[3rem] text-center">
-                        {habitFormData.targetCount}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setHabitFormData({ 
-                          ...habitFormData, 
-                          targetCount: Math.min(20, habitFormData.targetCount + 1) 
-                        })}
-                        className="p-2 hover:bg-gray-100 text-gray-600"
-                      >
-                        +
-                      </button>
+                  <select
+                    value={habitFormData.goalMode}
+                    onChange={(e) => setHabitFormData({ ...habitFormData, goalMode: e.target.value as any })}
+                    className="input-field mb-4"
+                  >
+                    <option value="daily-target">Daily Target (e.g., 1 vitamin per day)</option>
+                    <option value="total-goal">Total Goal (e.g., 12 tablets total)</option>
+                    <option value="course-completion">Course Completion (e.g., finish a course)</option>
+                  </select>
+
+                  {habitFormData.goalMode === 'daily-target' && (
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-1">
+                        Daily Target Count
+                      </label>
+                      <div className="flex items-center space-x-3">
+                        <input
+                          type="number"
+                          value={habitFormData.targetCount}
+                          onChange={(e) => setHabitFormData({ ...habitFormData, targetCount: parseInt(e.target.value) || 1 })}
+                          className="input-field flex-1"
+                          min="1"
+                          max="20"
+                        />
+                        <div className="flex items-center border border-gray-200 rounded-lg">
+                          <button
+                            type="button"
+                            onClick={() => setHabitFormData({ 
+                              ...habitFormData, 
+                              targetCount: Math.max(1, habitFormData.targetCount - 1) 
+                            })}
+                            className="p-2 hover:bg-gray-100 text-gray-600"
+                          >
+                            -
+                          </button>
+                          <span className="px-3 py-2 text-sm font-medium min-w-[3rem] text-center">
+                            {habitFormData.targetCount}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setHabitFormData({ 
+                              ...habitFormData, 
+                              targetCount: Math.min(20, habitFormData.targetCount + 1) 
+                            })}
+                            className="p-2 hover:bg-gray-100 text-gray-600"
+                          >
+                            +
+                          </button>
+                        </div>
+                      </div>
+                      <p className="text-xs text-gray-500 mt-1">
+                        How many times should this habit be completed each day?
+                      </p>
                     </div>
-                  </div>
-                  <p className="text-xs text-gray-500 mt-1">
-                    How many times should this habit be completed each day?
-                  </p>
+                  )}
+
+                  {(habitFormData.goalMode === 'total-goal' || habitFormData.goalMode === 'course-completion') && (
+                    <div className="space-y-3">
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">
+                          {habitFormData.goalMode === 'total-goal' ? 'Total Goal' : 'Course Goal'}
+                        </label>
+                        <div className="flex items-center space-x-2">
+                          <input
+                            type="number"
+                            value={habitFormData.goalTarget ?? ''}
+                            onChange={(e) => {
+                              const value = e.target.value;
+                              if (value === '') {
+                                setHabitFormData({ ...habitFormData, goalTarget: undefined });
+                              } else {
+                                const numValue = parseInt(value);
+                                if (!isNaN(numValue) && numValue >= 0) {
+                                  setHabitFormData({ ...habitFormData, goalTarget: numValue });
+                                }
+                              }
+                            }}
+                            className="input-field w-24"
+                            min="0"
+                            max="999"
+                            placeholder="0"
+                          />
+                          <input
+                            type="text"
+                            value={habitFormData.goalUnit || 'tablets'}
+                            onChange={(e) => setHabitFormData({ ...habitFormData, goalUnit: e.target.value })}
+                            className="input-field flex-1"
+                            placeholder="tablets, sessions, chapters, etc."
+                          />
+                        </div>
+                        <p className="text-xs text-gray-500 mt-1">
+                          {habitFormData.goalMode === 'total-goal' 
+                            ? 'Total number to complete (e.g., 12 tablets for a vitamin course)'
+                            : 'Total to complete for this course (e.g., 30 lessons, 10 chapters)'
+                          }
+                        </p>
+                      </div>
+                      
+                      {habitFormData.frequency !== 'daily' && (
+                        <div>
+                          <label className="block text-sm font-medium text-gray-700 mb-1">
+                            Per Session Count
+                          </label>
+                          <input
+                            type="number"
+                            value={habitFormData.targetCount}
+                            onChange={(e) => setHabitFormData({ ...habitFormData, targetCount: parseInt(e.target.value) || 1 })}
+                            className="input-field w-24"
+                            min="1"
+                            max="20"
+                          />
+                          <p className="text-xs text-gray-500 mt-1">
+                            How many {habitFormData.goalUnit || 'items'} per session?
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
 

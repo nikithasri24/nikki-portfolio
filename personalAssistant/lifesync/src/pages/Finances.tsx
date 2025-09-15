@@ -48,7 +48,8 @@ import {
   Shield,
   Clock,
   PiggyBank,
-  Link
+  Link,
+  Activity
 } from 'lucide-react';
 import BudgetManager from '../components/BudgetManager';
 import FinancialInsights from '../components/FinancialInsights';
@@ -689,7 +690,6 @@ export default function Finances() {
             </button>
           </div>
         </div>
-      </div>
 
       {view === 'overview' && (
         <>

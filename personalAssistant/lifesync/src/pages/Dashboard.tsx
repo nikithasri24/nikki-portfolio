@@ -1,4 +1,5 @@
 import { useAppStore } from '../stores/useAppStore';
+import { useApiTasks } from '../hooks/useApiTasks';
 import { 
   CheckSquare, 
   Target, 
@@ -14,15 +15,28 @@ import { useState, useEffect } from 'react';
 
 export default function Dashboard() {
   const { 
-    todos, 
     habits, 
     notes, 
     journalEntries,
     completeHabit,
     setActiveView 
   } = useAppStore();
+  
+  const { tasks, loading: tasksLoading, error: tasksError, updateTask } = useApiTasks();
 
   const [isLoading, setIsLoading] = useState(true);
+  const [completingTask, setCompletingTask] = useState<string | null>(null);
+
+  const completeTask = async (taskId: string) => {
+    try {
+      setCompletingTask(taskId);
+      await updateTask(taskId, { status: 'done' });
+    } catch (error) {
+      console.error('Failed to complete task:', error);
+    } finally {
+      setCompletingTask(null);
+    }
+  };
 
   // Simulate loading state for better UX
   useEffect(() => {
@@ -30,19 +44,17 @@ export default function Dashboard() {
     return () => clearTimeout(timer);
   }, []);
 
-  const todayTodos = todos.filter(todo => 
-    !todo.completed && (
-      !todo.dueDate || 
-      isToday(new Date(todo.dueDate)) || 
-      new Date(todo.dueDate) <= new Date()
-    )
+  const todayTodos = tasks.filter(task => 
+    task.status !== 'done' && !task.deleted && 
+    task.due_date && 
+    isToday(new Date(task.due_date))
   );
 
-  const upcomingTodos = todos.filter(todo => 
-    !todo.completed && 
-    todo.dueDate && 
-    new Date(todo.dueDate) > new Date() &&
-    new Date(todo.dueDate) <= addDays(new Date(), 7)
+  const upcomingTodos = tasks.filter(task => 
+    task.status !== 'done' && !task.deleted && 
+    task.due_date && 
+    new Date(task.due_date) > new Date() &&
+    new Date(task.due_date) <= addDays(new Date(), 7)
   );
 
   const todayHabits = habits.filter(habit => {
@@ -64,9 +76,10 @@ export default function Dashboard() {
     return entryDate >= weekAgo;
   });
 
-  const completedTodosThisWeek = todos.filter(todo => {
-    if (!todo.completed) return false;
-    const completedDate = new Date(todo.updatedAt);
+  const completedTodosThisWeek = tasks.filter(task => {
+    if (task.status !== 'done') return false;
+    if (!task.updated_at && !task.created_at) return false;
+    const completedDate = new Date(task.updated_at || task.created_at);
     const weekAgo = new Date();
     weekAgo.setDate(weekAgo.getDate() - 7);
     return completedDate >= weekAgo;
@@ -103,7 +116,7 @@ export default function Dashboard() {
     }
   ];
 
-  if (isLoading) {
+  if (isLoading || tasksLoading) {
     return (
       <div className="space-y-8">
         <SkeletonCard className="h-32" />
@@ -115,6 +128,20 @@ export default function Dashboard() {
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
           <SkeletonCard className="h-80" />
           <SkeletonCard className="h-80" />
+        </div>
+      </div>
+    );
+  }
+
+  if (tasksError) {
+    return (
+      <div className="space-y-8">
+        <div className="bg-error-light border border-error rounded-xl p-6">
+          <h3 className="text-lg font-semibold text-error mb-2">Error Loading Tasks</h3>
+          <p className="text-error">{tasksError}</p>
+          <p className="text-sm text-secondary mt-2">
+            Make sure the API server is running and accessible.
+          </p>
         </div>
       </div>
     );
@@ -175,28 +202,43 @@ export default function Dashboard() {
                 <p className="text-muted">No tasks for today!</p>
               </div>
             ) : (
-              todayTodos.slice(0, 5).map((todo, index) => (
+              todayTodos.slice(0, 5).map((task, index) => (
                 <div 
-                  key={todo.id} 
+                  key={task.id} 
                   className="group flex items-center space-x-4 p-4 bg-tertiary rounded-xl hover:shadow-md transition-all duration-200 hover:-translate-y-1"
                   style={{ animationDelay: `${index * 50}ms` }}
                 >
-                  <CheckSquare size={18} className="text-muted group-hover:text-accent transition-colors duration-200" />
+                  <button
+                    onClick={() => completeTask(task.id!)}
+                    disabled={completingTask === task.id}
+                    className={`flex items-center justify-center w-6 h-6 rounded border-2 transition-all duration-200 ${
+                      completingTask === task.id
+                        ? 'border-gray-300 bg-gray-100 cursor-not-allowed'
+                        : 'border-muted hover:border-accent hover:bg-accent hover:text-white'
+                    }`}
+                    title="Mark as complete"
+                  >
+                    {completingTask === task.id ? (
+                      <div className="w-3 h-3 border-2 border-gray-400 border-t-transparent rounded-full animate-spin"></div>
+                    ) : (
+                      <CheckSquare size={14} />
+                    )}
+                  </button>
                   <div className="flex-1">
-                    <p className="text-sm font-medium text-primary">{todo.title}</p>
-                    {todo.dueDate && (
+                    <p className="text-sm font-medium text-primary">{task.title}</p>
+                    {task.due_date && (
                       <p className="text-xs text-secondary mt-1">
-                        Due: {format(new Date(todo.dueDate), 'MMM dd')}
+                        Due: {format(new Date(task.due_date), 'MMM dd')}
                       </p>
                     )}
                   </div>
                   <span className={`px-3 py-1 rounded-full text-xs font-medium ${
-                    todo.priority === 'urgent' ? 'bg-error-light text-error' :
-                    todo.priority === 'high' ? 'bg-warning-light text-warning' :
-                    todo.priority === 'medium' ? 'bg-warning-light text-warning' :
+                    task.priority === 'urgent' ? 'bg-error-light text-error' :
+                    task.priority === 'high' ? 'bg-warning-light text-warning' :
+                    task.priority === 'medium' ? 'bg-warning-light text-warning' :
                     'bg-tertiary text-secondary'
                   }`}>
-                    {todo.priority}
+                    {task.priority || 'low'}
                   </span>
                 </div>
               ))
@@ -344,31 +386,44 @@ export default function Dashboard() {
         <div className="card animate-fade-in">
           <h3 className="text-xl font-semibold text-primary font-display mb-6">Upcoming Deadlines</h3>
           <div className="space-y-4">
-            {upcomingTodos.slice(0, 3).map((todo, index) => (
+            {upcomingTodos.slice(0, 3).map((task, index) => (
               <div 
-                key={todo.id} 
+                key={task.id} 
                 className="group flex items-center justify-between p-4 bg-warning-light border border-warning rounded-xl hover:shadow-lg transition-all duration-200 hover:-translate-y-1"
                 style={{ animationDelay: `${index * 100}ms` }}
               >
                 <div className="flex items-center space-x-4">
-                  <div className="p-2 bg-warning rounded-lg">
-                    <Calendar size={16} className="text-white" />
-                  </div>
+                  <button
+                    onClick={() => completeTask(task.id!)}
+                    disabled={completingTask === task.id}
+                    className={`flex items-center justify-center w-8 h-8 rounded-lg border-2 transition-all duration-200 ${
+                      completingTask === task.id
+                        ? 'border-gray-300 bg-gray-100 cursor-not-allowed'
+                        : 'border-warning hover:bg-warning hover:text-white'
+                    }`}
+                    title="Mark as complete"
+                  >
+                    {completingTask === task.id ? (
+                      <div className="w-4 h-4 border-2 border-gray-400 border-t-transparent rounded-full animate-spin"></div>
+                    ) : (
+                      <CheckSquare size={16} />
+                    )}
+                  </button>
                   <div>
                     <p className="text-sm font-medium text-primary group-hover:text-warning transition-colors duration-200">
-                      {todo.title}
+                      {task.title}
                     </p>
                     <p className="text-xs text-secondary mt-1">
-                      Due: {todo.dueDate && format(new Date(todo.dueDate), 'MMM dd, yyyy')}
+                      Due: {task.due_date && format(new Date(task.due_date), 'MMM dd, yyyy')}
                     </p>
                   </div>
                 </div>
                 <span className={`px-3 py-2 rounded-full text-xs font-medium ${
-                  todo.priority === 'urgent' ? 'bg-error text-white' :
-                  todo.priority === 'high' ? 'bg-warning text-white' :
+                  task.priority === 'urgent' ? 'bg-error text-white' :
+                  task.priority === 'high' ? 'bg-warning text-white' :
                   'bg-warning text-white'
                 }`}>
-                  {todo.priority}
+                  {task.priority || 'low'}
                 </span>
               </div>
             ))}

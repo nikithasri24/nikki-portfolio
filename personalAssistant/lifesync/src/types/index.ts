@@ -16,6 +16,10 @@ export interface Habit {
   frequency: 'daily' | 'weekly' | 'monthly' | 'custom';
   customFrequency?: HabitCustomFrequency;
   targetCount: number;
+  goalMode?: 'daily-target' | 'total-goal' | 'course-completion';
+  goalTarget?: number;
+  goalUnit?: string;
+  currentProgress?: number;
   completions: HabitCompletion[];
   createdAt: Date;
   categoryId: string;
@@ -45,6 +49,52 @@ export interface HabitCompletion {
   habitId: string;
   completedAt: Date;
   notes?: string;
+}
+
+export interface SeventyFiveHardChallenge {
+  id: string;
+  name: string;
+  startDate: Date;
+  endDate: Date;
+  isActive: boolean;
+  currentDay: number;
+  rules: SeventyFiveHardRule[];
+  dailyEntries: SeventyFiveHardEntry[];
+  notes?: string;
+  createdAt: Date;
+}
+
+export interface SeventyFiveHardRule {
+  id: string;
+  title: string;
+  description: string;
+  isRequired: boolean;
+  isCustom: boolean;
+}
+
+export interface SeventyFiveHardEntry {
+  id: string;
+  challengeId: string;
+  date: Date;
+  day: number;
+  ruleCompletions: RuleCompletion[];
+  notes?: string;
+  progressPhotoUrl?: string;
+  weight?: number;
+  measurements?: {
+    chest?: number;
+    waist?: number;
+    hips?: number;
+    arms?: number;
+    thighs?: number;
+  };
+}
+
+export interface RuleCompletion {
+  ruleId: string;
+  completed: boolean;
+  notes?: string;
+  completedAt?: Date;
 }
 
 export interface Note {
@@ -78,6 +128,11 @@ export interface TodoItem {
   dueDate?: Date;
   assignedTo?: string; // for pending from others
   blockedBy?: string; // reason for being blocked
+  waitingFor?: string; // what the task is waiting for
+  waitingForType?: 'person' | 'approval' | 'information' | 'event' | 'delivery' | 'other'; // type of waiting
+  waitingForContact?: string; // who/what to follow up with
+  waitingForDeadline?: Date; // when to follow up if no response
+  waitingForNotes?: string; // additional waiting context
   tags: string[];
   createdAt: Date;
   updatedAt: Date;

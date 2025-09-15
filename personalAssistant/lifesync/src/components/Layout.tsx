@@ -35,6 +35,7 @@ const navigation = [
   { name: 'Projects', icon: FolderOpen, view: 'projects' as const, section: 'productivity' },
   { name: 'Journal', icon: BookOpen, view: 'journal' as const, section: 'wellbeing' },
   { name: 'Mood', icon: Smile, view: 'mood' as const, section: 'wellbeing' },
+  { name: '75 Hard', icon: Trophy, view: 'seventy-five-hard' as const, section: 'wellbeing' },
   { name: 'Period', icon: Droplets, view: 'period' as const, section: 'wellbeing' },
   { name: 'Travel', icon: MapPin, view: 'travel' as const, section: 'personal' },
   { name: 'Finances', icon: DollarSign, view: 'finances' as const, section: 'personal' },
